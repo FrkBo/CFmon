@@ -196,21 +196,6 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
         if (family < 0)
             continue;
 
-        for (tok = addrs[0]; tok && n_addrs > 0; ) {
-            /* validate the address format before accepting it */
-            int ok = (family == 4)
-                ? inet_pton(AF_INET, tok, &(struct in_addr){0}) == 1
-                : inet_pton(AF_INET6, tok, &(struct in6_addr){0}) == 1;
-
-            if (ok && !ip_in_list(tok, ips, *n_ips) && *n_ips < MAX_IPS) {
-                strncpy(ips[*n_ips], tok, INET6_ADDRSTRLEN - 1);
-                ips[*n_ips][INET6_ADDRSTRLEN - 1] = '\0';
-                (*n_ips)++;
-            }
-            break; /* single addrs entry per line handled below */
-        }
-
-        /* collect every address parsed from this line */
         {
             int a;
             for (a = 0; a < n_addrs; a++) {
