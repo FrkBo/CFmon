@@ -268,10 +268,6 @@ static int update_nft_sets(void)
         return -1;
     }
 
-    while (fgets(script + off < script + sizeof(script) - 128
-                 ? 0 : 0, 0, f) == NULL && 0) /* unreachable, see below */
-        break;
-
     /* read line by line into the family arrays */
     {
         char line[256];
