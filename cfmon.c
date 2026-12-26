@@ -382,10 +382,12 @@ static int update_nft_sets(void)
     /* build one script: flush both sets, then add all elements.
      * nft -f applies the whole script as a single transaction.
      * Elements are comma-separated with NO trailing comma after the
-     * last one (nft rejects "a, b, }" with a syntax error). */
+     * last one (nft rejects "a, b, }" with a syntax error).
+     * Note the flush syntax: "flush set <table> <set>" — there is no
+     * "flush table <table> set <set>" form in nft. */
     off = (size_t)snprintf(script, sizeof(script),
-        "flush table %s set %s\n"
-        "flush table %s set %s\n",
+        "flush set %s %s\n"
+        "flush set %s %s\n",
         NFT_TABLE, NFT_SET_V4, NFT_TABLE, NFT_SET_V6);
 
     if (n_v4 > 0 && off < sizeof(script) - 128) {
