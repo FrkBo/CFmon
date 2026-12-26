@@ -327,13 +327,14 @@ static void append_ip(const char *ip, const char *ptr)
  * observed empty by packet processing.
  *
  * nft sets cannot mix address families, so two sets are maintained.
- * The sets must already exist (created by your ruleset, e.g.):
- *   table inet cfmon {
+ * The sets must already exist in the target table (on OpenWrt they
+ * belong in fw4's table, e.g. via /etc/nftables.d/):
+ *   table inet fw4 {
  *       set cf_v4 { type ipv4_addr; flags interval, timeout; timeout 24h }
  *       set cf_v6 { type ipv6_addr; flags interval, timeout; timeout 24h }
  *   }
  */
-#define NFT_TABLE       "inet cfmon"
+#define NFT_TABLE       "inet fw4"
 #define NFT_SET_V4      "cf_v4"
 #define NFT_SET_V6      "cf_v6"
 
