@@ -230,8 +230,7 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
     while (fgets(line, sizeof(line), f)) {
         char tmp[1024], *saveptr, *tok;
         int proto = -1;      /* IP protocol number, positional field */
-        int family = -1;     /* 4 or 6, from the tuple's address key */
-        char addrs[4][INET6_ADDRSTRLEN]; /* src/dst (v4/v6) values  */
+        char addrs[4][INET6_ADDRSTRLEN]; /* src/dst address values   */
         int n_addrs = 0;
         int field = 0;       /* positional field index               */
 
@@ -260,32 +259,36 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
                 continue;
             *eq = '\0';
 
-            /* address family: keys are "src"/"dst" (IPv4) or
-             * "src6"/"dst6" (IPv6) in /proc/net/nf_conntrack */
-            if (strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0) {
-                family = 4;
-                if (n_addrs < 4)
-                    strncpy(addrs[n_addrs++], eq + 1, INET6_ADDRSTRLEN - 1);
-            } else if (strcmp(tok, "src6") == 0 || strcmp(tok, "dst6") == 0) {
-                family = 6;
-                if (n_addrs < 4)
-                    strncpy(addrs[n_addrs++], eq + 1, INET6_ADDRSTRLEN - 1);
+            /* Collect tuple addresses. IPv4 and IPv6 entries both use
+             * the src=/dst= keys (IPv6 lines look like
+             * "ipv6 43 tcp 6 ... src=2001:db8::1 dst=..."); the
+             * src6=/dst6= keys only appear in NAT reply tuples. The
+             * family is determined later from the address content. */
+            if ((strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0 ||
+                 strcmp(tok, "src6") == 0 || strcmp(tok, "dst6") == 0) &&
+                n_addrs < 4) {
+                strncpy(addrs[n_addrs++], eq + 1, INET6_ADDRSTRLEN - 1);
+                addrs[n_addrs - 1][INET6_ADDRSTRLEN - 1] = '\0';
             }
         }
 
-        /* pass 2: only collect IPs from TCP/UDP entries; skip ICMP,
-         * GRE, etc., and only when the family was determined */
+        /* only collect IPs from TCP/UDP entries; skip ICMP, GRE, etc. */
         if (proto != 6 && proto != 17)
-            continue;
-        if (family < 0)
             continue;
 
         {
             int a;
             for (a = 0; a < n_addrs; a++) {
-                int ok = (family == 4)
-                    ? inet_pton(AF_INET, addrs[a], &(struct in_addr){0}) == 1
-                    : inet_pton(AF_INET6, addrs[a], &(struct in6_addr){0}) == 1;
+                /* determine the family from the address itself:
+                 * a colon means IPv6, otherwise validate as IPv4 */
+                int ok;
+
+                if (strchr(addrs[a], ':'))
+                    ok = inet_pton(AF_INET6, addrs[a],
+                                   &(struct in6_addr){0}) == 1;
+                else
+                    ok = inet_pton(AF_INET, addrs[a],
+                                   &(struct in_addr){0}) == 1;
 
                 if (ok && !ip_in_list(addrs[a], ips, *n_ips) &&
                     *n_ips < MAX_IPS) {
