@@ -12,9 +12,11 @@ and `/etc/luci-uploads/dynipset1_ipv6.txt`.
   `/etc/luci-uploads/dynipset1_input.txt` (one domain per line, `#`
   comments and blank lines allowed), then scans `/proc/net/nf_conntrack`.
 - Only **TCP (protocol 6)** and **UDP (protocol 17)** entries are
-  considered; ICMP, GRE and other tracked protocols are skipped.
-  Both address families are supported: IPv4 tuples (`src=`/`dst=`)
-  and IPv6 tuples (`src6=`/`dst6=`).
+  considered; ICMP, GRE and other tracked protocols are skipped (the
+  protocol is read from the positional column in the conntrack line).
+  Both address families are supported: IPv4 and IPv6 entries both use
+  the `src=`/`dst=` keys — the family is determined from the address
+  content (a colon means IPv6).
 - Every unique IP from those entries is **reverse-resolved** (PTR).
   An IP matches when its PTR record ends in **any domain from the
   input file** — either the domain itself or any subdomain of it,
