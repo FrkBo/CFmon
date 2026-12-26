@@ -1,5 +1,5 @@
 #!/bin/sh /etc/rc.common
-# cfmon - monitor conntrack for cloudfront.net connections
+# cfmon - monitor conntrack for connections matching the domain list
 
 START=99
 STOP=10
