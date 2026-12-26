@@ -2,21 +2,26 @@
 
 A small C daemon for Linux that monitors the netfilter connection
 tracking table for **TCP and UDP** connections (IPv4 and IPv6)
-involving CloudFront and appends the observed IP addresses to two
-per-family files: `/etc/luci-uploads/dynipset1_ipv4.txt` and
-`/etc/luci-uploads/dynipset1_ipv6.txt`.
+involving a configurable list of domains and appends the observed IP
+addresses to two per-family files: `/etc/luci-uploads/dynipset1_ipv4.txt`
+and `/etc/luci-uploads/dynipset1_ipv6.txt`.
 
 ## How it works
 
-- Every 60 seconds the daemon scans `/proc/net/nf_conntrack`.
+- Every 60 seconds the daemon re-reads the **domain input file**
+  `/etc/luci-uploads/dynipset1_input.txt` (one domain per line, `#`
+  comments and blank lines allowed), then scans `/proc/net/nf_conntrack`.
 - Only **TCP (protocol 6)** and **UDP (protocol 17)** entries are
   considered; ICMP, GRE and other tracked protocols are skipped.
   Both address families are supported: IPv4 tuples (`src=`/`dst=`)
   and IPv6 tuples (`src6=`/`dst6=`).
 - Every unique IP from those entries is **reverse-resolved** (PTR).
-  An IP matches when its PTR record ends in `.cloudfront.net`, e.g.
-  `server-13-249-160-15.fra60.r.cloudfront.net`. This catches any
-  CloudFront edge hostname, not just the apex domain.
+  An IP matches when its PTR record ends in **any domain from the
+  input file** — either the domain itself or any subdomain of it,
+  e.g. `cloudfront.net` matches
+  `server-13-249-160-15.fra60.r.cloudfront.net`. Edits to the input
+  file take effect on the next cycle without a restart; cached PTR
+  records are re-evaluated against the new list.
 - Reverse-lookup results are **cached** for the daemon's lifetime, so
   each IP is looked up at most once.
 - Any newly matched IP is appended to its family's output file —
@@ -34,6 +39,24 @@ per-family files: `/etc/luci-uploads/dynipset1_ipv4.txt` and
   observed empty.
 - The daemon stays in the foreground; systemd or procd supervise it.
 
+## Domain input file
+
+`/etc/luci-uploads/dynipset1_input.txt` holds one domain per line.
+Blank lines and `#` comments are ignored; up to 128 domains
+(`MAX_DOMAINS`). Example:
+
+```
+# domains whose PTR records should be tracked
+cloudfront.net
+example-cdn.com
+```
+
+A PTR record matches when it equals a listed domain or is a subdomain
+of it (`foo.cloudfront.net` matches `cloudfront.net`, but
+`notcloudfront.net` does not). The file is re-read every cycle, so
+adding or removing domains needs no restart. If the file is missing
+or empty, the daemon logs a warning and skips the cycle.
+
 ## Requirements
 
 - Linux with netfilter connection tracking exposed at
@@ -42,6 +65,8 @@ per-family files: `/etc/luci-uploads/dynipset1_ipv4.txt` and
 - A working DNS resolver that serves PTR records. CloudFront PTRs are
   public, but internal-only DNS without reverse zones will never
   match — verify with `dig -x <ip>` on the target box.
+- The domain input file `/etc/luci-uploads/dynipset1_input.txt` must
+  exist and contain at least one domain.
 - The daemon runs as root (it must: reading the full conntrack table
   and updating nftables sets both require it).
 - The nftables sets `cfmon/cf_v4` (type `ipv4_addr`) and
@@ -153,13 +178,14 @@ The following values are compiled in at the top of `cfmon.c`:
 
 | Define | Default | Meaning |
 |---|---|---|
-| `CF_DOMAIN` | `cloudfront.net` | Domain a PTR record must end in to match |
+| `INPUT_FILE` | `/etc/luci-uploads/dynipset1_input.txt` | Domain list, one per line |
 | `CONNTRACK_FILE` | `/proc/net/nf_conntrack` | Conntrack table location |
 | `OUT_FILE_V4` | `/etc/luci-uploads/dynipset1_ipv4.txt` | IPv4 output file |
 | `OUT_FILE_V6` | `/etc/luci-uploads/dynipset1_ipv6.txt` | IPv6 output file |
 | `CHECK_INTERVAL` | `60` | Seconds between checks |
 | `MAX_IPS` | `512` | Maximum conntrack IPs per cycle / tracked IPs |
 | `MAX_CACHE` | `4096` | Cached reverse-lookup entries |
+| `MAX_DOMAINS` | `128` | Maximum domains in the input file |
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
 | `NFT_TABLE` | `cfmon` | nftables table holding the sets |
 | `NFT_SET_V4` | `cf_v4` | IPv4 set name |
@@ -169,9 +195,13 @@ The following values are compiled in at the top of `cfmon.c`:
 
 - Reverse DNS can lag: a brand-new CloudFront edge IP without a PTR
   record yet won't match until the record exists.
-- The reverse-lookup cache is never invalidated, so an IP that changes
-  ownership stays classified as it was first seen (unlikely for
-  CloudFront ranges).
+- The reverse-lookup cache stores PTR records, never invalidated, so
+  an IP that changes ownership keeps its old PTR until the daemon is
+  restarted (unlikely for CDN ranges).
+- Removing a domain from the input file stops *new* matches, but IPs
+  already written to the output files stay there — the daemon never
+  removes entries. Prune the output files (and the nft sets follow on
+  the next update) if you need to forget an IP.
 - The output files are append-only and deduplicated in memory;
   restarting the daemon resets the in-memory lists, so an IP already
   in a file may be appended once more after a restart.
