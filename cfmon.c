@@ -24,8 +24,13 @@
 #define OUT_FILE        "/etc/luci-uploads/dynipset1.txt"
 #define CHECK_INTERVAL  60              /* seconds between checks   */
 #define MAX_IPS         512
+#define FAIL_LOG_EVERY  30              /* log every Nth consecutive
+                                         * DNS failure (~N minutes)  */
 
 static volatile sig_atomic_t running = 1;
+
+/* Consecutive DNS failure cycles, used to rate-limit syslog output. */
+static int dns_failures = 0;
 
 static void on_signal(int sig)
 {
@@ -46,10 +51,8 @@ static int resolve_cloudfront(char ips[][INET6_ADDRSTRLEN])
     hints.ai_family   = AF_UNSPEC;      /* IPv4 and IPv6            */
     hints.ai_socktype = SOCK_STREAM;
 
-    if (getaddrinfo(HOSTNAME, NULL, &hints, &res) != 0) {
-        syslog(LOG_ERR, "getaddrinfo(%s) failed: %s", HOSTNAME, strerror(errno));
-        return 0;
-    }
+    if (getaddrinfo(HOSTNAME, NULL, &hints, &res) != 0)
+        return 0;   /* logged (rate-limited) by the caller */
 
     for (ai = res; ai && count < MAX_IPS; ai = ai->ai_next) {
         void *addr;
@@ -156,22 +159,39 @@ int main(void)
         int n_found = 0, i;
 
         if (n_cf == 0) {
-            syslog(LOG_WARNING, "no addresses resolved for %s, skipping cycle",
-                   HOSTNAME);
-        } else if (scan_conntrack(cf, n_cf, found, &n_found) == 0) {
-            syslog(LOG_DEBUG,
-                   "%s resolved to %d address(es), %d match(es) in conntrack",
-                   HOSTNAME, n_cf, n_found);
+            dns_failures++;
+            /* rate limit: log the first failure, then every
+             * FAIL_LOG_EVERY-th consecutive one */
+            if (dns_failures == 1 || dns_failures % FAIL_LOG_EVERY == 0)
+                syslog(LOG_WARNING,
+                       "DNS resolution for %s failed, cycle skipped "
+                       "(consecutive failure #%d, errno %d)",
+                       HOSTNAME, dns_failures, errno);
+        } else {
+            if (dns_failures > 0) {
+                syslog(LOG_INFO,
+                       "DNS resolution for %s recovered after %d failed cycle(s)",
+                       HOSTNAME, dns_failures);
+                dns_failures = 0;
+            }
 
-            for (i = 0; i < n_found; i++) {
-                if (n_written >= MAX_IPS) {
-                    syslog(LOG_WARNING, "MAX_IPS (%d) reached, stopping tracking",
-                           MAX_IPS);
-                    break;
-                }
-                if (!ip_in_list(found[i], written, n_written)) {
-                    append_ip(found[i]);
-                    strncpy(written[n_written++], found[i], INET6_ADDRSTRLEN - 1);
+            if (scan_conntrack(cf, n_cf, found, &n_found) == 0) {
+                syslog(LOG_DEBUG,
+                       "%s resolved to %d address(es), %d match(es) in conntrack",
+                       HOSTNAME, n_cf, n_found);
+
+                for (i = 0; i < n_found; i++) {
+                    if (n_written >= MAX_IPS) {
+                        syslog(LOG_WARNING,
+                               "MAX_IPS (%d) reached, stopping tracking",
+                               MAX_IPS);
+                        break;
+                    }
+                    if (!ip_in_list(found[i], written, n_written)) {
+                        append_ip(found[i]);
+                        strncpy(written[n_written++], found[i],
+                                INET6_ADDRSTRLEN - 1);
+                    }
                 }
             }
         }
