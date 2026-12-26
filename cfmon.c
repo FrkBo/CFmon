@@ -232,34 +232,33 @@ static void append_ip(const char *ip, const char *ptr)
 
 /* nftables set update: instead of restarting the firewall (which
  * interrupts connections), flush the sets and re-add all elements
- * from the output file in one atomic nft transaction.
+ * from the output file in ONE atomic nft transaction: a single
+ * "nft -f -" call whose script contains all statements. nft applies
+ * a script from stdin as one transaction, so the sets are never
+ * observed empty by packet processing.
  *
  * nft sets cannot mix address families, so two sets are maintained.
- * Set an entry to "" to disable updating that family's set.
  * The sets must already exist (created by your ruleset, e.g.):
- *   define cf_v4_set = {
- *       type ipv4_addr
- *       flags timeout, timeout 24h
- *   }
- *   table inet cf_v6_set = {
- *       type ipv6_addr
- *       flags timeout, timeout 24h
+ *   table inet cfmon {
+ *       set cf_v4 { type ipv4_addr; flags interval, timeout; timeout 24h }
+ *       set cf_v6 { type ipv6_addr; flags interval, timeout; timeout 24h }
  *   }
  */
 #define NFT_TABLE       "inet cfmon"
 #define NFT_SET_V4      "cf_v4"
 #define NFT_SET_V6      "cf_v6"
 
-/* Build and run the nft transaction; returns 0 on success. */
+/* Run the atomic nft transaction from a script on stdin; returns
+ * 0 on success. */
 static int update_nft_sets(void)
 {
     /* read the output file, splitting by address family */
     static char v4[MAX_IPS][INET6_ADDRSTRLEN];
     static char v6[MAX_IPS][INET6_ADDRSTRLEN];
-    int n_v4 = 0, n_v6 = 0;
-    char cmd[16384];
+    int n_v4 = 0, n_v6 = 0, i;
+    char script[32768];
     size_t off = 0;
-    FILE *f;
+    FILE *f, *p;
     int rc;
 
     f = fopen(OUT_FILE, "r");
@@ -269,60 +268,79 @@ static int update_nft_sets(void)
         return -1;
     }
 
-    while (off < sizeof(cmd) - 256 &&
-           fgets(cmd + off, sizeof(cmd) - off, f)) {
-        char *nl = strchr(cmd + off, '\n');
-        char ip[INET6_ADDRSTRLEN];
+    while (fgets(script + off < script + sizeof(script) - 128
+                 ? 0 : 0, 0, f) == NULL && 0) /* unreachable, see below */
+        break;
 
-        if (nl)
-            *nl = '\0';
-        if (sscanf(cmd + off, "%45s", ip) != 1)
-            continue;
+    /* read line by line into the family arrays */
+    {
+        char line[256];
+        while (fgets(line, sizeof(line), f)) {
+            char *nl = strchr(line, '\n');
+            char ip[INET6_ADDRSTRLEN];
 
-        if (strchr(ip, ':')) {
-            if (n_v6 < MAX_IPS)
-                strncpy(v6[n_v6++], ip, INET6_ADDRSTRLEN - 1);
-        } else {
-            if (n_v4 < MAX_IPS)
-                strncpy(v4[n_v4++], ip, INET6_ADDRSTRLEN - 1);
+            if (nl)
+                *nl = '\0';
+            if (sscanf(line, "%45s", ip) != 1)
+                continue;
+
+            if (strchr(ip, ':')) {
+                if (n_v6 < MAX_IPS)
+                    strncpy(v6[n_v6++], ip, INET6_ADDRSTRLEN - 1);
+            } else {
+                if (n_v4 < MAX_IPS)
+                    strncpy(v4[n_v4++], ip, INET6_ADDRSTRLEN - 1);
+            }
         }
-        if (nl)
-            off += strlen(nl);
-        else
-            off = strlen(cmd);
     }
     fclose(f);
 
-    /* build: flush both sets, then re-add all elements atomically */
-    off = (size_t)snprintf(cmd, sizeof(cmd),
-        "nft flush table %s set %s; "
-        "nft flush table %s set %s; ",
+    /* build one script: flush both sets, then add all elements.
+     * nft -f applies the whole script as a single transaction. */
+    off = (size_t)snprintf(script, sizeof(script),
+        "flush table %s set %s\n"
+        "flush table %s set %s\n",
         NFT_TABLE, NFT_SET_V4, NFT_TABLE, NFT_SET_V6);
 
+    if (n_v4 > 0 && off < sizeof(script) - 128)
+        off += (size_t)snprintf(script + off, sizeof(script) - off,
+            "add element %s %s { %s\n", NFT_TABLE, NFT_SET_V4, v4[0]);
+    for (i = 1; i < n_v4 && off < sizeof(script) - 64; i++)
+        off += (size_t)snprintf(script + off, sizeof(script) - off,
+                                "%s, ", v4[i]);
     if (n_v4 > 0)
-        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off,
-            "nft add element %s %s { %s }; ",
-            NFT_TABLE, NFT_SET_V4, v4[0]);
-    for (int i = 1; i < n_v4 && off < sizeof(cmd) - 64; i++)
-        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off, "%s, ", v4[i]);
+        off += (size_t)snprintf(script + off, sizeof(script) - off, "}\n");
 
+    if (n_v6 > 0 && off < sizeof(script) - 128)
+        off += (size_t)snprintf(script + off, sizeof(script) - off,
+            "add element %s %s { %s\n", NFT_TABLE, NFT_SET_V6, v6[0]);
+    for (i = 1; i < n_v6 && off < sizeof(script) - 64; i++)
+        off += (size_t)snprintf(script + off, sizeof(script) - off,
+                                "%s, ", v6[i]);
     if (n_v6 > 0)
-        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off,
-            "nft add element %s %s { %s }; ",
-            NFT_TABLE, NFT_SET_V6, v6[0]);
-    for (int i = 1; i < n_v6 && off < sizeof(cmd) - 64; i++)
-        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off, "%s, ", v6[i]);
+        off += (size_t)snprintf(script + off, sizeof(script) - off, "}\n");
 
-    syslog(LOG_INFO, "updating nft sets %s/%s and %s/%s (%d IPv4, %d IPv6)",
+    syslog(LOG_INFO, "updating nft sets %s/%s and %s/%s atomically "
+           "(%d IPv4, %d IPv6)",
            NFT_TABLE, NFT_SET_V4, NFT_TABLE, NFT_SET_V6, n_v4, n_v6);
 
-    rc = system(cmd);
-    if (rc == -1) {
+    /* feed the script to "nft -f -" via a pipe */
+    p = popen("nft -f -", "w");
+    if (!p) {
         syslog(LOG_ERR, "failed to run nft: %s", strerror(errno));
         return -1;
     }
+
+    fputs(script, p);
+    rc = pclose(p);
+
+    if (rc == -1) {
+        syslog(LOG_ERR, "nft failed: %s", strerror(errno));
+        return -1;
+    }
     if (WIFEXITED(rc) && WEXITSTATUS(rc) != 0) {
-        syslog(LOG_ERR, "nft exited with status %d", WEXITSTATUS(rc));
+        syslog(LOG_ERR, "nft transaction failed with status %d; "
+               "sets left unchanged", WEXITSTATUS(rc));
         return -1;
     }
     return 0;
