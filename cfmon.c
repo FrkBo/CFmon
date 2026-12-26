@@ -233,7 +233,12 @@ int main(void)
                     break;
                 }
                 if (!ip_in_list(ips[i], written, n_written)) {
-                    append_ip(ips[i], cache[i < n_cache ? 0 : 0].ptr);
+                    /* find the cache entry to report its PTR record */
+                    int c;
+                    for (c = 0; c < n_cache; c++)
+                        if (strcmp(cache[c].ip, ips[i]) == 0)
+                            break;
+                    append_ip(ips[i], c < n_cache ? cache[c].ptr : "?");
                     strncpy(written[n_written++], ips[i],
                             INET6_ADDRSTRLEN - 1);
                 }
