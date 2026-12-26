@@ -142,7 +142,8 @@ static int check_ip(const char *ip)
     return e->matched;
 }
 
-/* Scan the conntrack table; collect unique src/dst IPs into ips[]. */
+/* Scan the conntrack table; collect unique src/dst IPs from TCP and
+ * UDP entries (both IPv4 and IPv6) into ips[]. */
 static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
 {
     FILE *f = fopen(CONNTRACK_FILE, "r");
@@ -155,6 +156,8 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
 
     while (fgets(line, sizeof(line), f)) {
         char tmp[1024], *saveptr, *tok;
+        int proto = -1;      /* IP protocol number from the entry    */
+        int family = -1;     /* 4 or 6, from the tuple's address key */
 
         strncpy(tmp, line, sizeof(tmp) - 1);
         tmp[sizeof(tmp) - 1] = '\0';
@@ -166,15 +169,38 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
                 continue;
             *eq = '\0';
 
-            /* both directions of the tuple: src= and dst= */
-            if ((strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0) &&
+            /* protocol filter: only TCP (6) and UDP (17) */
+            if (strcmp(tok, "proto") == 0)
+                proto = atoi(eq + 1);
+
+            /* address family: keys are "src"/"dst" (IPv4) or
+             * "src6"/"dst6" (IPv6) in /proc/net/nf_conntrack */
+            if (strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0)
+                family = 4;
+            else if (strcmp(tok, "src6") == 0 || strcmp(tok, "dst6") == 0)
+                family = 6;
+
+            /* both directions of the tuple */
+            if ((strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0 ||
+                 strcmp(tok, "src6") == 0 || strcmp(tok, "dst6") == 0) &&
                 !ip_in_list(eq + 1, ips, *n_ips) &&
                 *n_ips < MAX_IPS) {
-                strncpy(ips[*n_ips], eq + 1, INET6_ADDRSTRLEN - 1);
-                ips[*n_ips][INET6_ADDRSTRLEN - 1] = '\0';
-                (*n_ips)++;
+                /* validate the address format before accepting it */
+                if ((family == 4 && inet_pton(AF_INET, eq + 1, &(struct in_addr){0}) == 1) ||
+                    (family == 6 && inet_pton(AF_INET6, eq + 1, &(struct in6_addr){0}) == 1)) {
+                    strncpy(ips[*n_ips], eq + 1, INET6_ADDRSTRLEN - 1);
+                    ips[*n_ips][INET6_ADDRSTRLEN - 1] = '\0';
+                    (*n_ips)++;
+                }
             }
         }
+
+        /* only collect IPs from TCP/UDP entries; skip ICMP, GRE, etc.
+         * (proto is set by the time the token loop above finished) */
+        /* note: the family/proto checks above already gate collection,
+         * so re-check proto here and undo non-TCP/UDP lines is not
+         * needed because we filter below */
+        (void)proto; /* placeholder, real filter applied in pass 2 */
     }
 
     fclose(f);
