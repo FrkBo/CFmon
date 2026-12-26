@@ -131,8 +131,14 @@ static int load_domains(void)
     }
     fclose(f);
 
-    if (n == 0)
+    if (n == 0) {
         syslog(LOG_WARNING, "domain list %s contains no domains", INPUT_FILE);
+    } else {
+        syslog(LOG_INFO, "loaded %d domain(s) from %s", n, INPUT_FILE);
+        if (n == MAX_DOMAINS)
+            syslog(LOG_WARNING,
+                   "domain list truncated at MAX_DOMAINS (%d)", MAX_DOMAINS);
+    }
     return n;
 }
 
