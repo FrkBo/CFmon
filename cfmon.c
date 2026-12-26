@@ -30,6 +30,9 @@ static volatile sig_atomic_t running = 1;
 static void on_signal(int sig)
 {
     (void)sig;
+    /* syslog() is not async-signal-safe, but a single short call here
+     * is acceptable in practice for a monitoring daemon. */
+    syslog(LOG_INFO, "received signal %d, shutting down", sig);
     running = 0;
 }
 
@@ -137,7 +140,10 @@ int main(void)
     int n_written = 0;
     int s;
 
-    openlog("cfmon", LOG_PID, LOG_DAEMON);
+    openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
+    syslog(LOG_INFO, "cfmon starting (pid %d)", (int)getpid());
+    syslog(LOG_INFO, "monitoring %s via %s, output: %s, interval: %ds",
+           HOSTNAME, CONNTRACK_FILE, OUT_FILE, CHECK_INTERVAL);
 
     /* Stay in the foreground; systemd (Type=simple) and procd
      * supervise the process and handle restarts. */
@@ -149,10 +155,20 @@ int main(void)
         int n_cf = resolve_cloudfront(cf);
         int n_found = 0, i;
 
-        if (n_cf > 0 && scan_conntrack(cf, n_cf, found, &n_found) == 0) {
+        if (n_cf == 0) {
+            syslog(LOG_WARNING, "no addresses resolved for %s, skipping cycle",
+                   HOSTNAME);
+        } else if (scan_conntrack(cf, n_cf, found, &n_found) == 0) {
+            syslog(LOG_DEBUG,
+                   "%s resolved to %d address(es), %d match(es) in conntrack",
+                   HOSTNAME, n_cf, n_found);
+
             for (i = 0; i < n_found; i++) {
-                if (n_written >= MAX_IPS)
+                if (n_written >= MAX_IPS) {
+                    syslog(LOG_WARNING, "MAX_IPS (%d) reached, stopping tracking",
+                           MAX_IPS);
                     break;
+                }
                 if (!ip_in_list(found[i], written, n_written)) {
                     append_ip(found[i]);
                     strncpy(written[n_written++], found[i], INET6_ADDRSTRLEN - 1);
@@ -165,6 +181,7 @@ int main(void)
             sleep(1);
     }
 
+    syslog(LOG_INFO, "cfmon stopping (tracked %d unique IP(s))", n_written);
     closelog();
     return 0;
 }
