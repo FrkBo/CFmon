@@ -229,25 +229,36 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
 
     while (fgets(line, sizeof(line), f)) {
         char tmp[1024], *saveptr, *tok;
-        int proto = -1;      /* IP protocol number from the entry    */
+        int proto = -1;      /* IP protocol number, positional field */
         int family = -1;     /* 4 or 6, from the tuple's address key */
         char addrs[4][INET6_ADDRSTRLEN]; /* src/dst (v4/v6) values  */
         int n_addrs = 0;
+        int field = 0;       /* positional field index               */
 
         strncpy(tmp, line, sizeof(tmp) - 1);
         tmp[sizeof(tmp) - 1] = '\0';
 
-        /* pass 1: parse all key=value tokens */
         for (tok = strtok_r(tmp, " \t\n", &saveptr); tok;
-             tok = strtok_r(NULL, " \t\n", &saveptr)) {
+             tok = strtok_r(NULL, " \t\n", &saveptr), field++) {
             char *eq = strchr(tok, '=');
+
+            /* The L4 protocol is a positional column, not a key=value
+             * pair. Line format:
+             *   <l3proto> <l3num> <l4proto-name> <l4proto-num>
+             *     <timeout> <state> src=... dst=... [src6=... ...]
+             * e.g. "ipv4 2 tcp 6 431999 ESTABLISHED src=... dst=..."
+             * So fields 2 and 3 (0-based) are the protocol name and
+             * number. We accept the numeric field when it is 6/17. */
+            if (!eq && (field == 3)) {
+                int p = atoi(tok);
+                if (p == 6 || p == 17)
+                    proto = p;
+                continue;
+            }
+
             if (!eq)
                 continue;
             *eq = '\0';
-
-            /* protocol filter: only TCP (6) and UDP (17) */
-            if (strcmp(tok, "proto") == 0)
-                proto = atoi(eq + 1);
 
             /* address family: keys are "src"/"dst" (IPv4) or
              * "src6"/"dst6" (IPv6) in /proc/net/nf_conntrack */
