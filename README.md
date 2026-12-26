@@ -82,6 +82,29 @@ make
 
 This produces the `cfmon` binary.
 
+## Command-line options
+
+```
+usage: cfmon [-f] [-v]
+  -f  stay in the foreground (the default; systemd and procd
+      supervise the process, so there is no daemon mode)
+  -v  verbose: raise the per-cycle detail lines from LOG_DEBUG
+      to LOG_INFO and log the domain list whenever it changes
+  -h  print usage and exit
+```
+
+All output goes to syslog regardless of options. To test without
+installing, run the freshly built binary directly as root and watch
+syslog in another terminal:
+
+```sh
+sudo ./cfmon -fv &
+sudo journalctl -u cfmon -f     # systemd distros
+# or: logread -f                # OpenWrt
+```
+
+Ctrl-C (or `kill`) shuts it down cleanly.
+
 ## Install
 
 ```sh
