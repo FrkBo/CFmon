@@ -25,7 +25,8 @@
 #include <unistd.h>
 
 #define CONNTRACK_FILE  "/proc/net/nf_conntrack"
-#define OUT_FILE        "/etc/luci-uploads/dynipset1.txt"
+#define OUT_FILE_V4     "/etc/luci-uploads/dynipset1_ipv4.txt"
+#define OUT_FILE_V6     "/etc/luci-uploads/dynipset1_ipv6.txt"
 #define CF_DOMAIN       "cloudfront.net"
 #define CHECK_INTERVAL  60              /* seconds between checks   */
 #define MAX_IPS         512             /* conntrack IPs per cycle  */
@@ -217,17 +218,19 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
     return 0;
 }
 
-/* Append a single IP to the output file. */
+/* Append a single IP to its family's output file. */
 static void append_ip(const char *ip, const char *ptr)
 {
-    FILE *f = fopen(OUT_FILE, "a");
+    const char *path = strchr(ip, ':') ? OUT_FILE_V6 : OUT_FILE_V4;
+    FILE *f = fopen(path, "a");
+
     if (!f) {
-        syslog(LOG_ERR, "cannot open %s: %s", OUT_FILE, strerror(errno));
+        syslog(LOG_ERR, "cannot open %s: %s", path, strerror(errno));
         return;
     }
     fprintf(f, "%s\n", ip);
     fclose(f);
-    syslog(LOG_INFO, "appended %s (%s) to %s", ip, ptr, OUT_FILE);
+    syslog(LOG_INFO, "appended %s (%s) to %s", ip, ptr, path);
 }
 
 /* nftables set update: instead of restarting the firewall (which
@@ -248,48 +251,47 @@ static void append_ip(const char *ip, const char *ptr)
 #define NFT_SET_V4      "cf_v4"
 #define NFT_SET_V6      "cf_v6"
 
+/* Read one of the per-family output files into ips[]; returns the
+ * number of IPs read, or -1 on error. */
+static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN],
+                        int max)
+{
+    FILE *f = fopen(path, "r");
+    char line[256];
+    int n = 0;
+
+    if (!f)
+        return 0; /* file may not exist yet (e.g. no IPv6 traffic) */
+
+    while (n < max && fgets(line, sizeof(line), f)) {
+        char *nl = strchr(line, '\n');
+
+        if (nl)
+            *nl = '\0';
+        if (line[0] == '\0')
+            continue;
+        strncpy(ips[n++], line, INET6_ADDRSTRLEN - 1);
+        ips[n - 1][INET6_ADDRSTRLEN - 1] = '\0';
+    }
+    fclose(f);
+    return n;
+}
+
 /* Run the atomic nft transaction from a script on stdin; returns
  * 0 on success. */
 static int update_nft_sets(void)
 {
-    /* read the output file, splitting by address family */
+    /* one array per family, read from the per-family output files */
     static char v4[MAX_IPS][INET6_ADDRSTRLEN];
     static char v6[MAX_IPS][INET6_ADDRSTRLEN];
-    int n_v4 = 0, n_v6 = 0, i;
+    int n_v4, n_v6, i;
     char script[32768];
     size_t off = 0;
-    FILE *f, *p;
+    FILE *p;
     int rc;
 
-    f = fopen(OUT_FILE, "r");
-    if (!f) {
-        syslog(LOG_ERR, "cannot open %s for set update: %s",
-               OUT_FILE, strerror(errno));
-        return -1;
-    }
-
-    /* read line by line into the family arrays */
-    {
-        char line[256];
-        while (fgets(line, sizeof(line), f)) {
-            char *nl = strchr(line, '\n');
-            char ip[INET6_ADDRSTRLEN];
-
-            if (nl)
-                *nl = '\0';
-            if (sscanf(line, "%45s", ip) != 1)
-                continue;
-
-            if (strchr(ip, ':')) {
-                if (n_v6 < MAX_IPS)
-                    strncpy(v6[n_v6++], ip, INET6_ADDRSTRLEN - 1);
-            } else {
-                if (n_v4 < MAX_IPS)
-                    strncpy(v4[n_v4++], ip, INET6_ADDRSTRLEN - 1);
-            }
-        }
-    }
-    fclose(f);
+    n_v4 = read_ip_file(OUT_FILE_V4, v4, MAX_IPS);
+    n_v6 = read_ip_file(OUT_FILE_V6, v6, MAX_IPS);
 
     /* build one script: flush both sets, then add all elements.
      * nft -f applies the whole script as a single transaction. */
@@ -352,8 +354,9 @@ int main(void)
 
     openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
     syslog(LOG_INFO, "cfmon starting (pid %d)", (int)getpid());
-    syslog(LOG_INFO, "monitoring %s via reverse DNS, output: %s, interval: %ds",
-           CF_DOMAIN, OUT_FILE, CHECK_INTERVAL);
+    syslog(LOG_INFO, "monitoring %s via reverse DNS, interval: %ds, "
+           "output: %s / %s",
+           CF_DOMAIN, CHECK_INTERVAL, OUT_FILE_V4, OUT_FILE_V6);
 
     /* Stay in the foreground; systemd (Type=simple) and procd
      * supervise the process and handle restarts. */
