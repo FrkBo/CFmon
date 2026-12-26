@@ -1,0 +1,19 @@
+[Unit]
+Description=CloudFront connection tracking monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/cfmon
+Restart=on-failure
+RestartSec=10
+
+# Hardening: the daemon only reads /proc and writes the output file.
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/etc/luci-uploads
+
+[Install]
+WantedBy=multi-user.target
