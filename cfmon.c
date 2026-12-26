@@ -1,12 +1,16 @@
 /*
  * cfmon - monitor the netfilter connection tracking table for
- *         connections involving cloudfront.net and append the
- *         observed IP addresses to /etc/luci-uploads/dynipset1.txt
+ *         connections involving the domains listed in an input file
+ *         and append the observed IP addresses to per-family output
+ *         files in /etc/luci-uploads.
  *
  * Matching: every unique src/dst IP in the conntrack table is
- * reverse-resolved (PTR); an IP matches when its PTR record ends
- * in ".cloudfront.net". Results are cached, so each IP is looked
- * up at most once per daemon lifetime.
+ * reverse-resolved (PTR); an IP matches when its PTR record ends in
+ * any domain listed in INPUT_FILE (one domain per line, '#' comments
+ * allowed). The domain list is re-read every cycle, so edits take
+ * effect without a restart; cached PTR records are re-evaluated
+ * against the new list. Results are cached, so each IP is looked up
+ * at most once.
  *
  * The daemon stays in the foreground; systemd and procd supervise it.
  *
@@ -27,10 +31,11 @@
 #define CONNTRACK_FILE  "/proc/net/nf_conntrack"
 #define OUT_FILE_V4     "/etc/luci-uploads/dynipset1_ipv4.txt"
 #define OUT_FILE_V6     "/etc/luci-uploads/dynipset1_ipv6.txt"
-#define CF_DOMAIN       "cloudfront.net"
+#define INPUT_FILE      "/etc/luci-uploads/dynipset1_input.txt"
 #define CHECK_INTERVAL  60              /* seconds between checks   */
 #define MAX_IPS         512             /* conntrack IPs per cycle  */
 #define MAX_CACHE       4096            /* cached reverse lookups   */
+#define MAX_DOMAINS     128             /* domains in the input file */
 #define FAIL_LOG_EVERY  30              /* log every Nth consecutive
                                          * reverse-lookup failure   */
 
@@ -42,12 +47,15 @@ static int dns_failures = 0;
 /* Reverse-lookup cache: one entry per IP ever seen. */
 struct cache_entry {
     char ip[INET6_ADDRSTRLEN];
-    int  matched;        /* 1 = PTR ends in .cloudfront.net */
-    char ptr[NI_MAXHOST]; /* PTR record when matched        */
+    char ptr[NI_MAXHOST]; /* PTR record, empty if lookup failed */
 };
 
 static struct cache_entry cache[MAX_CACHE];
 static int n_cache = 0;
+
+/* Domain list read from INPUT_FILE; reloaded every cycle. */
+static char domains[MAX_DOMAINS][NI_MAXHOST];
+static int n_domains = 0;
 
 static void on_signal(int sig)
 {
@@ -67,28 +75,80 @@ static int ip_in_list(const char *ip, char list[][INET6_ADDRSTRLEN], int n)
     return 0;
 }
 
-/* Does hostname end in ".cloudfront.net"? */
-static int is_cloudfront_host(const char *host)
+/* Does hostname end in any domain from the input file? */
+static int is_listed_host(const char *host)
 {
-    size_t dlen = strlen(CF_DOMAIN);
-    size_t hlen = strlen(host);
+    int i;
 
-    if (hlen > dlen + 1 &&
-        strcmp(host + hlen - dlen - 1, "." CF_DOMAIN) == 0)
-        return 1;
+    for (i = 0; i < n_domains; i++) {
+        size_t dlen = strlen(domains[i]);
+        size_t hlen = strlen(host);
+
+        /* match the domain itself or any subdomain of it */
+        if (hlen >= dlen &&
+            strcmp(host + hlen - dlen, domains[i]) == 0 &&
+            (hlen == dlen || host[hlen - dlen - 1] == '.'))
+            return 1;
+    }
     return 0;
 }
 
-/* Look up the cache entry for ip; resolve and cache on first sight.
- * Returns 1 if matched (CloudFront), 0 otherwise. */
+/* (Re)read the domain input file. Blank lines and '#' comments are
+ * skipped. Returns the number of domains loaded. */
+static int load_domains(void)
+{
+    FILE *f = fopen(INPUT_FILE, "r");
+    char line[NI_MAXHOST];
+    int n = 0;
+
+    if (!f) {
+        syslog(LOG_ERR, "cannot open domain list %s: %s",
+               INPUT_FILE, strerror(errno));
+        return 0;
+    }
+
+    while (n < MAX_DOMAINS && fgets(line, sizeof(line), f)) {
+        char *nl = strchr(line, '\n');
+        char *hash;
+
+        if (nl)
+            *nl = '\0';
+        hash = strchr(line, '#');
+        if (hash)
+            *hash = '\0';
+
+        /* trim leading whitespace */
+        while (*line == ' ' || *line == '\t')
+            line++;
+
+        if (line[0] == '\0')
+            continue;
+
+        strncpy(domains[n], line, NI_MAXHOST - 1);
+        domains[n][NI_MAXHOST - 1] = '\0';
+        n++;
+    }
+    fclose(f);
+
+    if (n == 0)
+        syslog(LOG_WARNING, "domain list %s contains no domains", INPUT_FILE);
+    return n;
+}
+
+/* Look up the cache entry for ip; resolve and cache the PTR on first
+ * sight. Matching is evaluated against the CURRENT domain list every
+ * call, so edits to the input file take effect for cached IPs too.
+ * Returns 1 if matched, 0 otherwise. */
 static int check_ip(const char *ip)
 {
     struct cache_entry *e;
     int i;
 
     for (i = 0; i < n_cache; i++)
-        if (strcmp(cache[i].ip, ip) == 0)
-            return cache[i].matched;
+        if (strcmp(cache[i].ip, ip) == 0) {
+            /* re-evaluate the cached PTR against the current list */
+            return cache[i].ptr[0] && is_listed_host(cache[i].ptr);
+        }
 
     if (n_cache >= MAX_CACHE) {
         syslog(LOG_WARNING, "reverse-lookup cache full (%d), ignoring %s",
@@ -99,7 +159,6 @@ static int check_ip(const char *ip)
     e = &cache[n_cache];
     strncpy(e->ip, ip, sizeof(e->ip) - 1);
     e->ip[sizeof(e->ip) - 1] = '\0';
-    e->matched = 0;
     e->ptr[0] = '\0';
 
     {
@@ -122,11 +181,9 @@ static int check_ip(const char *ip)
             getnameinfo((struct sockaddr *)&ss, slen,
                         e->ptr, sizeof(e->ptr), NULL, 0, NI_NAMEREQD) == 0) {
             dns_failures = 0;
-            if (is_cloudfront_host(e->ptr)) {
-                e->matched = 1;
+            if (is_listed_host(e->ptr))
                 syslog(LOG_INFO, "%s reverse-resolves to %s",
                        e->ip, e->ptr);
-            }
         } else {
             dns_failures++;
             /* rate limit: log the first failure, then every
@@ -140,7 +197,7 @@ static int check_ip(const char *ip)
     }
 
     n_cache++;
-    return e->matched;
+    return e->ptr[0] && is_listed_host(e->ptr);
 }
 
 /* Scan the conntrack table; collect unique src/dst IPs from TCP and
@@ -354,9 +411,9 @@ int main(void)
 
     openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
     syslog(LOG_INFO, "cfmon starting (pid %d)", (int)getpid());
-    syslog(LOG_INFO, "monitoring %s via reverse DNS, interval: %ds, "
-           "output: %s / %s",
-           CF_DOMAIN, CHECK_INTERVAL, OUT_FILE_V4, OUT_FILE_V6);
+    syslog(LOG_INFO, "monitoring domains from %s via reverse DNS, "
+           "interval: %ds, output: %s / %s",
+           INPUT_FILE, CHECK_INTERVAL, OUT_FILE_V4, OUT_FILE_V6);
 
     /* Stay in the foreground; systemd (Type=simple) and procd
      * supervise the process and handle restarts. */
@@ -366,6 +423,15 @@ int main(void)
 
     while (running) {
         int n_ips = 0, i;
+
+        /* re-read the domain list every cycle so edits take effect */
+        n_domains = load_domains();
+        if (n_domains == 0) {
+            /* nothing to match against; sleep and retry next cycle */
+            for (s = 0; s < CHECK_INTERVAL && running; s++)
+                sleep(1);
+            continue;
+        }
 
         if (scan_conntrack(ips, &n_ips) == 0) {
             int n_matched = 0;
@@ -401,7 +467,7 @@ int main(void)
             if (n_appended > 0)
                 update_nft_sets();
 
-            syslog(LOG_DEBUG, "%d CloudFront IP(s) seen this cycle",
+            syslog(LOG_DEBUG, "%d listed-domain IP(s) seen this cycle",
                    n_matched);
         }
 
