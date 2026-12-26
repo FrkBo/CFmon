@@ -380,29 +380,31 @@ static int update_nft_sets(void)
     n_v6 = read_ip_file(OUT_FILE_V6, v6, MAX_IPS);
 
     /* build one script: flush both sets, then add all elements.
-     * nft -f applies the whole script as a single transaction. */
+     * nft -f applies the whole script as a single transaction.
+     * Elements are comma-separated with NO trailing comma after the
+     * last one (nft rejects "a, b, }" with a syntax error). */
     off = (size_t)snprintf(script, sizeof(script),
         "flush table %s set %s\n"
         "flush table %s set %s\n",
         NFT_TABLE, NFT_SET_V4, NFT_TABLE, NFT_SET_V6);
 
-    if (n_v4 > 0 && off < sizeof(script) - 128)
+    if (n_v4 > 0 && off < sizeof(script) - 128) {
         off += (size_t)snprintf(script + off, sizeof(script) - off,
-            "add element %s %s { %s\n", NFT_TABLE, NFT_SET_V4, v4[0]);
-    for (i = 1; i < n_v4 && off < sizeof(script) - 64; i++)
-        off += (size_t)snprintf(script + off, sizeof(script) - off,
-                                "%s, ", v4[i]);
-    if (n_v4 > 0)
+            "add element %s %s { %s", NFT_TABLE, NFT_SET_V4, v4[0]);
+        for (i = 1; i < n_v4 && off < sizeof(script) - 64; i++)
+            off += (size_t)snprintf(script + off, sizeof(script) - off,
+                                    ", %s", v4[i]);
         off += (size_t)snprintf(script + off, sizeof(script) - off, "}\n");
+    }
 
-    if (n_v6 > 0 && off < sizeof(script) - 128)
+    if (n_v6 > 0 && off < sizeof(script) - 128) {
         off += (size_t)snprintf(script + off, sizeof(script) - off,
-            "add element %s %s { %s\n", NFT_TABLE, NFT_SET_V6, v6[0]);
-    for (i = 1; i < n_v6 && off < sizeof(script) - 64; i++)
-        off += (size_t)snprintf(script + off, sizeof(script) - off,
-                                "%s, ", v6[i]);
-    if (n_v6 > 0)
+            "add element %s %s { %s", NFT_TABLE, NFT_SET_V6, v6[0]);
+        for (i = 1; i < n_v6 && off < sizeof(script) - 64; i++)
+            off += (size_t)snprintf(script + off, sizeof(script) - off,
+                                    ", %s", v6[i]);
         off += (size_t)snprintf(script + off, sizeof(script) - off, "}\n");
+    }
 
     syslog(LOG_INFO, "updating nft sets %s/%s and %s/%s atomically "
            "(%d IPv4, %d IPv6)",
