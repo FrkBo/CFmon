@@ -2,8 +2,9 @@
 
 A small C daemon for Linux that monitors the netfilter connection
 tracking table for **TCP and UDP** connections (IPv4 and IPv6)
-involving CloudFront and appends the observed IP addresses to
-`/etc/luci-uploads/dynipset1.txt`.
+involving CloudFront and appends the observed IP addresses to two
+per-family files: `/etc/luci-uploads/dynipset1_ipv4.txt` and
+`/etc/luci-uploads/dynipset1_ipv6.txt`.
 
 ## How it works
 
@@ -18,14 +19,19 @@ involving CloudFront and appends the observed IP addresses to
   CloudFront edge hostname, not just the apex domain.
 - Reverse-lookup results are **cached** for the daemon's lifetime, so
   each IP is looked up at most once.
-- Any newly matched IP is appended to `/etc/luci-uploads/dynipset1.txt`,
-  one IP per line, deduplicated. The file can be fed directly into
-  `ipset restore` or firewall include scripts.
-- Whenever the output file was updated during a cycle, the daemon
+- Any newly matched IP is appended to its family's output file —
+  `/etc/luci-uploads/dynipset1_ipv4.txt` or
+  `/etc/luci-uploads/dynipset1_ipv6.txt` — one IP per line,
+  deduplicated. Each file contains a single address family, so it can
+  be fed directly into `ipset restore` or firewall include scripts
+  without any family sniffing.
+- Whenever an output file was updated during a cycle, the daemon
   **flushes and re-populates its nftables sets** (`cfmon/cf_v4` and
-  `cfmon/cf_v6`) with all IPs from the file — no firewall restart, so
-  there is no connection blip. At most one update per cycle, and none
-  if the file didn't change.
+  `cfmon/cf_v6`) with all IPs from the corresponding file — no
+  firewall restart, so there is no connection blip. At most one
+  update per cycle, and none if neither file changed. The update runs
+  as a single atomic `nft -f` transaction, so the sets are never
+  observed empty.
 - The daemon stays in the foreground; systemd or procd supervise it.
 
 ## Requirements
@@ -149,7 +155,8 @@ The following values are compiled in at the top of `cfmon.c`:
 |---|---|---|
 | `CF_DOMAIN` | `cloudfront.net` | Domain a PTR record must end in to match |
 | `CONNTRACK_FILE` | `/proc/net/nf_conntrack` | Conntrack table location |
-| `OUT_FILE` | `/etc/luci-uploads/dynipset1.txt` | Output file |
+| `OUT_FILE_V4` | `/etc/luci-uploads/dynipset1_ipv4.txt` | IPv4 output file |
+| `OUT_FILE_V6` | `/etc/luci-uploads/dynipset1_ipv6.txt` | IPv6 output file |
 | `CHECK_INTERVAL` | `60` | Seconds between checks |
 | `MAX_IPS` | `512` | Maximum conntrack IPs per cycle / tracked IPs |
 | `MAX_CACHE` | `4096` | Cached reverse-lookup entries |
@@ -165,9 +172,11 @@ The following values are compiled in at the top of `cfmon.c`:
 - The reverse-lookup cache is never invalidated, so an IP that changes
   ownership stays classified as it was first seen (unlikely for
   CloudFront ranges).
-- The output file is append-only and deduplicated in memory; restarting
-  the daemon resets the in-memory lists, so an IP already in the file
-  may be appended once more after a restart.
+- The output files are append-only and deduplicated in memory;
+  restarting the daemon resets the in-memory lists, so an IP already
+  in a file may be appended once more after a restart.
+- The IPv6 file is only created when the first IPv6 IP is matched;
+  an IPv4-only deployment will never see `dynipset1_ipv6.txt`.
 - To cover *all* CloudFront ranges rather than observed connections,
   Amazon publishes the full list at
   <https://ip-ranges.amazonaws.com/ip-ranges.json> (filter
