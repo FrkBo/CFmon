@@ -110,6 +110,7 @@ static int load_domains(void)
     while (n < MAX_DOMAINS && fgets(line, sizeof(line), f)) {
         char *nl = strchr(line, '\n');
         char *hash;
+        char *p = line;
 
         if (nl)
             *nl = '\0';
@@ -118,13 +119,13 @@ static int load_domains(void)
             *hash = '\0';
 
         /* trim leading whitespace */
-        while (*line == ' ' || *line == '\t')
-            line++;
+        while (*p == ' ' || *p == '\t')
+            p++;
 
-        if (line[0] == '\0')
+        if (p[0] == '\0')
             continue;
 
-        strncpy(domains[n], line, NI_MAXHOST - 1);
+        strncpy(domains[n], p, NI_MAXHOST - 1);
         domains[n][NI_MAXHOST - 1] = '\0';
         n++;
     }
