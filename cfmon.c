@@ -33,6 +33,13 @@
 #define FAIL_LOG_EVERY  30              /* log every Nth consecutive
                                          * reverse-lookup failure   */
 
+/* Command run (via /bin/sh -c) after the output file was updated,
+ * to reload the nftables ruleset. Adjust for your setup:
+ *   OpenWrt:  "/etc/init.d/firewall restart"
+ *   plain nftables:  "nft -f /etc/nftables.conf"
+ * Set to "" to disable the reload. */
+#define RELOAD_CMD      "/etc/init.d/firewall restart"
+
 static volatile sig_atomic_t running = 1;
 
 /* Consecutive reverse-lookup failures, used to rate-limit syslog. */
@@ -230,6 +237,26 @@ static void append_ip(const char *ip, const char *ptr)
     syslog(LOG_INFO, "appended %s (%s) to %s", ip, ptr, OUT_FILE);
 }
 
+/* Run the firewall reload command after the output file changed. */
+static void reload_firewall(void)
+{
+    int rc;
+
+    if (RELOAD_CMD[0] == '\0')
+        return; /* reload disabled */
+
+    syslog(LOG_INFO, "reloading firewall ruleset: %s", RELOAD_CMD);
+
+    rc = system(RELOAD_CMD);
+    if (rc == -1) {
+        syslog(LOG_ERR, "failed to run reload command: %s",
+               strerror(errno));
+    } else if (WIFEXITED(rc) && WEXITSTATUS(rc) != 0) {
+        syslog(LOG_ERR, "reload command exited with status %d",
+               WEXITSTATUS(rc));
+    }
+}
+
 int main(void)
 {
     /* static so the daemon doesn't stack-allocate ~350 KB */
@@ -254,6 +281,7 @@ int main(void)
 
         if (scan_conntrack(ips, &n_ips) == 0) {
             int n_matched = 0;
+            int n_appended = 0;
 
             syslog(LOG_DEBUG, "%d unique IP(s) in conntrack, %d cached",
                    n_ips, n_cache);
@@ -275,10 +303,15 @@ int main(void)
                         if (strcmp(cache[c].ip, ips[i]) == 0)
                             break;
                     append_ip(ips[i], c < n_cache ? cache[c].ptr : "?");
+                    n_appended++;
                     strncpy(written[n_written++], ips[i],
                             INET6_ADDRSTRLEN - 1);
                 }
             }
+
+            /* one reload per cycle, only if the file actually changed */
+            if (n_appended > 0)
+                reload_firewall();
 
             syslog(LOG_DEBUG, "%d CloudFront IP(s) seen this cycle",
                    n_matched);
