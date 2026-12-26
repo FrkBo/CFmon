@@ -21,6 +21,11 @@ involving CloudFront and appends the observed IP addresses to
 - Any newly matched IP is appended to `/etc/luci-uploads/dynipset1.txt`,
   one IP per line, deduplicated. The file can be fed directly into
   `ipset restore` or firewall include scripts.
+- Whenever the output file was updated during a cycle, the daemon runs
+  a configurable **firewall reload command** (default:
+  `/etc/init.d/firewall restart` on OpenWrt) so the nftables ruleset
+  picks up the new IPs. At most one reload per cycle, and none if the
+  file didn't change.
 - The daemon stays in the foreground; systemd or procd supervise it.
 
 ## Requirements
@@ -31,6 +36,8 @@ involving CloudFront and appends the observed IP addresses to
 - A working DNS resolver that serves PTR records. CloudFront PTRs are
   public, but internal-only DNS without reverse zones will never
   match — verify with `dig -x <ip>` on the target box.
+- The daemon runs as root (it must: reading the full conntrack table
+  and reloading the firewall both require it).
 - No external library dependencies.
 
 ## Build
@@ -90,6 +97,8 @@ All logging goes to syslog (`journalctl -u cfmon` / `logread -e cfmon`):
   every 30th consecutive one, with a recovery line when lookups work
   again.
 - Per-cycle counts at `LOG_DEBUG` level.
+- Firewall reloads: a line before running the reload command, and an
+  error line if it fails or exits non-zero.
 
 ## Configuration
 
@@ -104,6 +113,24 @@ The following values are compiled in at the top of `cfmon.c`:
 | `MAX_IPS` | `512` | Maximum conntrack IPs per cycle / tracked IPs |
 | `MAX_CACHE` | `4096` | Cached reverse-lookup entries |
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
+| `RELOAD_CMD` | `/etc/init.d/firewall restart` | Shell command run after the output file changes; set to `""` to disable |
+
+### Choosing the reload command
+
+`RELOAD_CMD` is passed to `/bin/sh -c`, so any shell command works.
+Common choices:
+
+| Setup | `RELOAD_CMD` |
+|---|---|
+| OpenWrt (fw4/nftables) | `/etc/init.d/firewall restart` |
+| Plain nftables | `nft -f /etc/nftables.conf` |
+| Custom nftables include of dynipset1.txt | `nft -f /etc/nftables/cloudfront.nft` |
+
+Example build with a different command:
+
+```sh
+make CFLAGS="-O2 -Wall -Wextra -DRELOAD_CMD='nft -f /etc/nftables.conf'"
+```
 
 ## Notes
 
