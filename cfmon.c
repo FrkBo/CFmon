@@ -3,6 +3,11 @@
  *         connections involving cloudfront.net and append the
  *         observed IP addresses to /etc/luci-uploads/dynipset1.txt
  *
+ * Matching: every unique src/dst IP in the conntrack table is
+ * reverse-resolved (PTR); an IP matches when its PTR record ends
+ * in ".cloudfront.net". Results are cached, so each IP is looked
+ * up at most once per daemon lifetime.
+ *
  * The daemon stays in the foreground; systemd and procd supervise it.
  *
  * Build:  cc -O2 -Wall -o cfmon cfmon.c
@@ -19,18 +24,29 @@
 #include <syslog.h>
 #include <unistd.h>
 
-#define HOSTNAME        "cloudfront.net"
 #define CONNTRACK_FILE  "/proc/net/nf_conntrack"
 #define OUT_FILE        "/etc/luci-uploads/dynipset1.txt"
+#define CF_DOMAIN       "cloudfront.net"
 #define CHECK_INTERVAL  60              /* seconds between checks   */
-#define MAX_IPS         512
+#define MAX_IPS         512             /* conntrack IPs per cycle  */
+#define MAX_CACHE       4096            /* cached reverse lookups   */
 #define FAIL_LOG_EVERY  30              /* log every Nth consecutive
-                                         * DNS failure (~N minutes)  */
+                                         * reverse-lookup failure   */
 
 static volatile sig_atomic_t running = 1;
 
-/* Consecutive DNS failure cycles, used to rate-limit syslog output. */
+/* Consecutive reverse-lookup failures, used to rate-limit syslog. */
 static int dns_failures = 0;
+
+/* Reverse-lookup cache: one entry per IP ever seen. */
+struct cache_entry {
+    char ip[INET6_ADDRSTRLEN];
+    int  matched;        /* 1 = PTR ends in .cloudfront.net */
+    char ptr[NI_MAXHOST]; /* PTR record when matched        */
+};
+
+static struct cache_entry cache[MAX_CACHE];
+static int n_cache = 0;
 
 static void on_signal(int sig)
 {
@@ -39,37 +55,6 @@ static void on_signal(int sig)
      * is acceptable in practice for a monitoring daemon. */
     syslog(LOG_INFO, "received signal %d, shutting down", sig);
     running = 0;
-}
-
-/* Resolve HOSTNAME; fill ips[] with the addresses. Returns count. */
-static int resolve_cloudfront(char ips[][INET6_ADDRSTRLEN])
-{
-    struct addrinfo hints, *res, *ai;
-    int count = 0;
-
-    memset(&hints, 0, sizeof(hints));
-    hints.ai_family   = AF_UNSPEC;      /* IPv4 and IPv6            */
-    hints.ai_socktype = SOCK_STREAM;
-
-    if (getaddrinfo(HOSTNAME, NULL, &hints, &res) != 0)
-        return 0;   /* logged (rate-limited) by the caller */
-
-    for (ai = res; ai && count < MAX_IPS; ai = ai->ai_next) {
-        void *addr;
-
-        if (ai->ai_family == AF_INET)
-            addr = &((struct sockaddr_in *)ai->ai_addr)->sin_addr;
-        else if (ai->ai_family == AF_INET6)
-            addr = &((struct sockaddr_in6 *)ai->ai_addr)->sin6_addr;
-        else
-            continue;
-
-        if (inet_ntop(ai->ai_family, addr, ips[count], INET6_ADDRSTRLEN))
-            count++;
-    }
-
-    freeaddrinfo(res);
-    return count;
 }
 
 static int ip_in_list(const char *ip, char list[][INET6_ADDRSTRLEN], int n)
@@ -81,9 +66,84 @@ static int ip_in_list(const char *ip, char list[][INET6_ADDRSTRLEN], int n)
     return 0;
 }
 
-/* Scan the conntrack table; collect CloudFront IPs into found[]. */
-static int scan_conntrack(char cf[][INET6_ADDRSTRLEN], int n_cf,
-                          char found[][INET6_ADDRSTRLEN], int *n_found)
+/* Does hostname end in ".cloudfront.net"? */
+static int is_cloudfront_host(const char *host)
+{
+    size_t dlen = strlen(CF_DOMAIN);
+    size_t hlen = strlen(host);
+
+    if (hlen > dlen + 1 &&
+        strcmp(host + hlen - dlen - 1, "." CF_DOMAIN) == 0)
+        return 1;
+    return 0;
+}
+
+/* Look up the cache entry for ip; resolve and cache on first sight.
+ * Returns 1 if matched (CloudFront), 0 otherwise. */
+static int check_ip(const char *ip)
+{
+    struct cache_entry *e;
+    int i;
+
+    for (i = 0; i < n_cache; i++)
+        if (strcmp(cache[i].ip, ip) == 0)
+            return cache[i].matched;
+
+    if (n_cache >= MAX_CACHE) {
+        syslog(LOG_WARNING, "reverse-lookup cache full (%d), ignoring %s",
+               MAX_CACHE, ip);
+        return 0;
+    }
+
+    e = &cache[n_cache];
+    strncpy(e->ip, ip, sizeof(e->ip) - 1);
+    e->ip[sizeof(e->ip) - 1] = '\0';
+    e->matched = 0;
+    e->ptr[0] = '\0';
+
+    {
+        struct sockaddr_storage ss;
+        socklen_t slen = 0;
+
+        if (strchr(ip, ':')) {
+            struct sockaddr_in6 *sa = (struct sockaddr_in6 *)&ss;
+            sa->sin6_family = AF_INET6;
+            inet_pton(AF_INET6, ip, &sa->sin6_addr);
+            slen = sizeof(*sa);
+        } else {
+            struct sockaddr_in *sa = (struct sockaddr_in *)&ss;
+            sa->sin_family = AF_INET;
+            inet_pton(AF_INET, ip, &sa->sin_addr);
+            slen = sizeof(*sa);
+        }
+
+        if (slen &&
+            getnameinfo((struct sockaddr *)&ss, slen,
+                        e->ptr, sizeof(e->ptr), NULL, 0, NI_NAMEREQD) == 0) {
+            dns_failures = 0;
+            if (is_cloudfront_host(e->ptr)) {
+                e->matched = 1;
+                syslog(LOG_INFO, "%s reverse-resolves to %s",
+                       e->ip, e->ptr);
+            }
+        } else {
+            dns_failures++;
+            /* rate limit: log the first failure, then every
+             * FAIL_LOG_EVERY-th consecutive one */
+            if (dns_failures == 1 || dns_failures % FAIL_LOG_EVERY == 0)
+                syslog(LOG_WARNING,
+                       "reverse lookup failed for %s "
+                       "(consecutive failure #%d, errno %d)",
+                       ip, dns_failures, errno);
+        }
+    }
+
+    n_cache++;
+    return e->matched;
+}
+
+/* Scan the conntrack table; collect unique src/dst IPs into ips[]. */
+static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
 {
     FILE *f = fopen(CONNTRACK_FILE, "r");
     char line[1024];
@@ -108,11 +168,11 @@ static int scan_conntrack(char cf[][INET6_ADDRSTRLEN], int n_cf,
 
             /* both directions of the tuple: src= and dst= */
             if ((strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0) &&
-                ip_in_list(eq + 1, cf, n_cf) &&
-                !ip_in_list(eq + 1, found, *n_found) &&
-                *n_found < MAX_IPS) {
-                strncpy(found[*n_found], eq + 1, INET6_ADDRSTRLEN - 1);
-                (*n_found)++;
+                !ip_in_list(eq + 1, ips, *n_ips) &&
+                *n_ips < MAX_IPS) {
+                strncpy(ips[*n_ips], eq + 1, INET6_ADDRSTRLEN - 1);
+                ips[*n_ips][INET6_ADDRSTRLEN - 1] = '\0';
+                (*n_ips)++;
             }
         }
     }
@@ -122,7 +182,7 @@ static int scan_conntrack(char cf[][INET6_ADDRSTRLEN], int n_cf,
 }
 
 /* Append a single IP to the output file. */
-static void append_ip(const char *ip)
+static void append_ip(const char *ip, const char *ptr)
 {
     FILE *f = fopen(OUT_FILE, "a");
     if (!f) {
@@ -131,22 +191,21 @@ static void append_ip(const char *ip)
     }
     fprintf(f, "%s\n", ip);
     fclose(f);
-    syslog(LOG_INFO, "appended %s to %s", ip, OUT_FILE);
+    syslog(LOG_INFO, "appended %s (%s) to %s", ip, ptr, OUT_FILE);
 }
 
 int main(void)
 {
-    /* static so the daemon doesn't stack-allocate ~200 KB */
-    static char cf[MAX_IPS][INET6_ADDRSTRLEN];       /* resolved CloudFront IPs */
-    static char found[MAX_IPS][INET6_ADDRSTRLEN];    /* seen this cycle         */
-    static char written[MAX_IPS][INET6_ADDRSTRLEN];  /* already in output file  */
+    /* static so the daemon doesn't stack-allocate ~350 KB */
+    static char ips[MAX_IPS][INET6_ADDRSTRLEN];      /* unique conntrack IPs */
+    static char written[MAX_IPS][INET6_ADDRSTRLEN];  /* already in output file */
     int n_written = 0;
     int s;
 
     openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
     syslog(LOG_INFO, "cfmon starting (pid %d)", (int)getpid());
-    syslog(LOG_INFO, "monitoring %s via %s, output: %s, interval: %ds",
-           HOSTNAME, CONNTRACK_FILE, OUT_FILE, CHECK_INTERVAL);
+    syslog(LOG_INFO, "monitoring %s via reverse DNS, output: %s, interval: %ds",
+           CF_DOMAIN, OUT_FILE, CHECK_INTERVAL);
 
     /* Stay in the foreground; systemd (Type=simple) and procd
      * supervise the process and handle restarts. */
@@ -155,45 +214,33 @@ int main(void)
     signal(SIGHUP,  SIG_IGN);
 
     while (running) {
-        int n_cf = resolve_cloudfront(cf);
-        int n_found = 0, i;
+        int n_ips = 0, i;
 
-        if (n_cf == 0) {
-            dns_failures++;
-            /* rate limit: log the first failure, then every
-             * FAIL_LOG_EVERY-th consecutive one */
-            if (dns_failures == 1 || dns_failures % FAIL_LOG_EVERY == 0)
-                syslog(LOG_WARNING,
-                       "DNS resolution for %s failed, cycle skipped "
-                       "(consecutive failure #%d, errno %d)",
-                       HOSTNAME, dns_failures, errno);
-        } else {
-            if (dns_failures > 0) {
-                syslog(LOG_INFO,
-                       "DNS resolution for %s recovered after %d failed cycle(s)",
-                       HOSTNAME, dns_failures);
-                dns_failures = 0;
-            }
+        if (scan_conntrack(ips, &n_ips) == 0) {
+            int n_matched = 0;
 
-            if (scan_conntrack(cf, n_cf, found, &n_found) == 0) {
-                syslog(LOG_DEBUG,
-                       "%s resolved to %d address(es), %d match(es) in conntrack",
-                       HOSTNAME, n_cf, n_found);
+            syslog(LOG_DEBUG, "%d unique IP(s) in conntrack, %d cached",
+                   n_ips, n_cache);
 
-                for (i = 0; i < n_found; i++) {
-                    if (n_written >= MAX_IPS) {
-                        syslog(LOG_WARNING,
-                               "MAX_IPS (%d) reached, stopping tracking",
-                               MAX_IPS);
-                        break;
-                    }
-                    if (!ip_in_list(found[i], written, n_written)) {
-                        append_ip(found[i]);
-                        strncpy(written[n_written++], found[i],
-                                INET6_ADDRSTRLEN - 1);
-                    }
+            for (i = 0; i < n_ips; i++) {
+                if (!check_ip(ips[i]))
+                    continue;
+                n_matched++;
+
+                if (n_written >= MAX_IPS) {
+                    syslog(LOG_WARNING, "MAX_IPS (%d) reached, stopping tracking",
+                           MAX_IPS);
+                    break;
+                }
+                if (!ip_in_list(ips[i], written, n_written)) {
+                    append_ip(ips[i], cache[i < n_cache ? 0 : 0].ptr);
+                    strncpy(written[n_written++], ips[i],
+                            INET6_ADDRSTRLEN - 1);
                 }
             }
+
+            syslog(LOG_DEBUG, "%d CloudFront IP(s) seen this cycle",
+                   n_matched);
         }
 
         /* sleep in 1 s steps so signals stop the loop promptly */
@@ -201,7 +248,8 @@ int main(void)
             sleep(1);
     }
 
-    syslog(LOG_INFO, "cfmon stopping (tracked %d unique IP(s))", n_written);
+    syslog(LOG_INFO, "cfmon stopping (tracked %d unique IP(s), cache %d)",
+           n_written, n_cache);
     closelog();
     return 0;
 }
