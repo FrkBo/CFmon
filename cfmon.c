@@ -33,13 +33,6 @@
 #define FAIL_LOG_EVERY  30              /* log every Nth consecutive
                                          * reverse-lookup failure   */
 
-/* Command run (via /bin/sh -c) after the output file was updated,
- * to reload the nftables ruleset. Adjust for your setup:
- *   OpenWrt:  "/etc/init.d/firewall restart"
- *   plain nftables:  "nft -f /etc/nftables.conf"
- * Set to "" to disable the reload. */
-#define RELOAD_CMD      "/etc/init.d/firewall restart"
-
 static volatile sig_atomic_t running = 1;
 
 /* Consecutive reverse-lookup failures, used to rate-limit syslog. */
@@ -237,24 +230,102 @@ static void append_ip(const char *ip, const char *ptr)
     syslog(LOG_INFO, "appended %s (%s) to %s", ip, ptr, OUT_FILE);
 }
 
-/* Run the firewall reload command after the output file changed. */
-static void reload_firewall(void)
+/* nftables set update: instead of restarting the firewall (which
+ * interrupts connections), flush the sets and re-add all elements
+ * from the output file in one atomic nft transaction.
+ *
+ * nft sets cannot mix address families, so two sets are maintained.
+ * Set an entry to "" to disable updating that family's set.
+ * The sets must already exist (created by your ruleset, e.g.):
+ *   define cf_v4_set = {
+ *       type ipv4_addr
+ *       flags timeout, timeout 24h
+ *   }
+ *   table inet cf_v6_set = {
+ *       type ipv6_addr
+ *       flags timeout, timeout 24h
+ *   }
+ */
+#define NFT_TABLE       "inet cfmon"
+#define NFT_SET_V4      "cf_v4"
+#define NFT_SET_V6      "cf_v6"
+
+/* Build and run the nft transaction; returns 0 on success. */
+static int update_nft_sets(void)
 {
+    /* read the output file, splitting by address family */
+    static char v4[MAX_IPS][INET6_ADDRSTRLEN];
+    static char v6[MAX_IPS][INET6_ADDRSTRLEN];
+    int n_v4 = 0, n_v6 = 0;
+    char cmd[16384];
+    size_t off = 0;
+    FILE *f;
     int rc;
 
-    if (RELOAD_CMD[0] == '\0')
-        return; /* reload disabled */
-
-    syslog(LOG_INFO, "reloading firewall ruleset: %s", RELOAD_CMD);
-
-    rc = system(RELOAD_CMD);
-    if (rc == -1) {
-        syslog(LOG_ERR, "failed to run reload command: %s",
-               strerror(errno));
-    } else if (WIFEXITED(rc) && WEXITSTATUS(rc) != 0) {
-        syslog(LOG_ERR, "reload command exited with status %d",
-               WEXITSTATUS(rc));
+    f = fopen(OUT_FILE, "r");
+    if (!f) {
+        syslog(LOG_ERR, "cannot open %s for set update: %s",
+               OUT_FILE, strerror(errno));
+        return -1;
     }
+
+    while (off < sizeof(cmd) - 256 &&
+           fgets(cmd + off, sizeof(cmd) - off, f)) {
+        char *nl = strchr(cmd + off, '\n');
+        char ip[INET6_ADDRSTRLEN];
+
+        if (nl)
+            *nl = '\0';
+        if (sscanf(cmd + off, "%45s", ip) != 1)
+            continue;
+
+        if (strchr(ip, ':')) {
+            if (n_v6 < MAX_IPS)
+                strncpy(v6[n_v6++], ip, INET6_ADDRSTRLEN - 1);
+        } else {
+            if (n_v4 < MAX_IPS)
+                strncpy(v4[n_v4++], ip, INET6_ADDRSTRLEN - 1);
+        }
+        if (nl)
+            off += strlen(nl);
+        else
+            off = strlen(cmd);
+    }
+    fclose(f);
+
+    /* build: flush both sets, then re-add all elements atomically */
+    off = (size_t)snprintf(cmd, sizeof(cmd),
+        "nft flush table %s set %s; "
+        "nft flush table %s set %s; ",
+        NFT_TABLE, NFT_SET_V4, NFT_TABLE, NFT_SET_V6);
+
+    if (n_v4 > 0)
+        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off,
+            "nft add element %s %s { %s }; ",
+            NFT_TABLE, NFT_SET_V4, v4[0]);
+    for (int i = 1; i < n_v4 && off < sizeof(cmd) - 64; i++)
+        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off, "%s, ", v4[i]);
+
+    if (n_v6 > 0)
+        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off,
+            "nft add element %s %s { %s }; ",
+            NFT_TABLE, NFT_SET_V6, v6[0]);
+    for (int i = 1; i < n_v6 && off < sizeof(cmd) - 64; i++)
+        off += (size_t)snprintf(cmd + off, sizeof(cmd) - off, "%s, ", v6[i]);
+
+    syslog(LOG_INFO, "updating nft sets %s/%s and %s/%s (%d IPv4, %d IPv6)",
+           NFT_TABLE, NFT_SET_V4, NFT_TABLE, NFT_SET_V6, n_v4, n_v6);
+
+    rc = system(cmd);
+    if (rc == -1) {
+        syslog(LOG_ERR, "failed to run nft: %s", strerror(errno));
+        return -1;
+    }
+    if (WIFEXITED(rc) && WEXITSTATUS(rc) != 0) {
+        syslog(LOG_ERR, "nft exited with status %d", WEXITSTATUS(rc));
+        return -1;
+    }
+    return 0;
 }
 
 int main(void)
@@ -309,9 +380,9 @@ int main(void)
                 }
             }
 
-            /* one reload per cycle, only if the file actually changed */
+            /* one set update per cycle, only if the file changed */
             if (n_appended > 0)
-                reload_firewall();
+                update_nft_sets();
 
             syslog(LOG_DEBUG, "%d CloudFront IP(s) seen this cycle",
                    n_matched);
