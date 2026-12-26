@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <errno.h>
+#include <getopt.h>
 #include <netdb.h>
 #include <signal.h>
 #include <stdio.h>
@@ -40,6 +41,13 @@
                                          * reverse-lookup failure   */
 
 static volatile sig_atomic_t running = 1;
+
+/* Verbose mode (-v): raise per-cycle LOG_DEBUG lines to LOG_INFO and
+ * log the domain list whenever it changes. */
+static int verbose = 0;
+
+/* Log level for per-cycle detail lines. */
+#define CYCLE_LOG(level) (verbose ? LOG_INFO : (level))
 
 /* Consecutive reverse-lookup failures, used to rate-limit syslog. */
 static int dns_failures = 0;
@@ -408,16 +416,41 @@ static int update_nft_sets(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char *argv[])
 {
     /* static so the daemon doesn't stack-allocate ~350 KB */
     static char ips[MAX_IPS][INET6_ADDRSTRLEN];      /* unique conntrack IPs */
     static char written[MAX_IPS][INET6_ADDRSTRLEN];  /* already in output file */
     int n_written = 0;
     int s;
+    int c;
+    int last_n_domains = -1;
+
+    while ((c = getopt(argc, argv, "fvh")) != -1) {
+        switch (c) {
+        case 'f':
+            /* the daemon always runs in the foreground (systemd and
+             * procd supervise it); accepted for explicitness */
+            break;
+        case 'v':
+            verbose = 1;
+            break;
+        case 'h':
+            printf("usage: %s [-f] [-v]\n"
+                   "  -f  stay in the foreground (default)\n"
+                   "  -v  verbose: log per-cycle details and domain "
+                   "list changes to syslog\n"
+                   "  -h  this help\n", argv[0]);
+            return 0;
+        default:
+            fprintf(stderr, "try '%s -h'\n", argv[0]);
+            return 2;
+        }
+    }
 
     openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
-    syslog(LOG_INFO, "cfmon starting (pid %d)", (int)getpid());
+    syslog(LOG_INFO, "cfmon starting (pid %d)%s", (int)getpid(),
+           verbose ? " [verbose]" : "");
     syslog(LOG_INFO, "monitoring domains from %s via reverse DNS, "
            "interval: %ds, output: %s / %s",
            INPUT_FILE, CHECK_INTERVAL, OUT_FILE_V4, OUT_FILE_V6);
@@ -433,6 +466,11 @@ int main(void)
 
         /* re-read the domain list every cycle so edits take effect */
         n_domains = load_domains();
+        if (verbose && n_domains != last_n_domains) {
+            syslog(LOG_INFO, "domain list changed: %d -> %d domain(s)",
+                   last_n_domains, n_domains);
+            last_n_domains = n_domains;
+        }
         if (n_domains == 0) {
             /* nothing to match against; sleep and retry next cycle */
             for (s = 0; s < CHECK_INTERVAL && running; s++)
@@ -444,7 +482,7 @@ int main(void)
             int n_matched = 0;
             int n_appended = 0;
 
-            syslog(LOG_DEBUG, "%d unique IP(s) in conntrack, %d cached",
+            syslog(CYCLE_LOG(LOG_DEBUG), "%d unique IP(s) in conntrack, %d cached",
                    n_ips, n_cache);
 
             for (i = 0; i < n_ips; i++) {
@@ -474,7 +512,7 @@ int main(void)
             if (n_appended > 0)
                 update_nft_sets();
 
-            syslog(LOG_DEBUG, "%d listed-domain IP(s) seen this cycle",
+            syslog(CYCLE_LOG(LOG_DEBUG), "%d listed-domain IP(s) seen this cycle",
                    n_matched);
         }
 
