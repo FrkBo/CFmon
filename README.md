@@ -33,8 +33,8 @@ and `/etc/luci-uploads/dynipset1_ipv6.txt`.
   be fed directly into `ipset restore` or firewall include scripts
   without any family sniffing.
 - Whenever an output file was updated during a cycle, the daemon
-  **flushes and re-populates its nftables sets** (`cfmon/cf_v4` and
-  `cfmon/cf_v6`) with all IPs from the corresponding file — no
+  **flushes and re-populates its nftables sets** (`fw4/cf_v4` and
+  `fw4/cf_v6`) with all IPs from the corresponding file — no
   firewall restart, so there is no connection blip. At most one
   update per cycle, and none if neither file changed. The update runs
   as a single atomic `nft -f` transaction, so the sets are never
@@ -71,8 +71,8 @@ or empty, the daemon logs a warning and skips the cycle.
   exist and contain at least one domain.
 - The daemon runs as root (it must: reading the full conntrack table
   and updating nftables sets both require it).
-- The nftables sets `cfmon/cf_v4` (type `ipv4_addr`) and
-  `cfmon/cf_v6` (type `ipv6_addr`) must exist before the daemon
+- The nftables sets `fw4/cf_v4` (type `ipv4_addr`) and
+  `fw4/cf_v6` (type `ipv6_addr`) must exist before the daemon
   updates them — see [nftables setup](#nftables-setup).
 - No external library dependencies.
 
@@ -161,12 +161,11 @@ All logging goes to syslog (`journalctl -u cfmon` / `logread -e cfmon`):
 
 ## nftables setup
 
-The daemon expects two sets in an `inet cfmon` table. Create them
-once (they survive across daemon restarts; the daemon only flushes
-and re-adds elements):
+The daemon expects two sets in OpenWrt's `inet fw4` table. Define
+them once via an fw4 include, e.g. `/etc/nftables.d/cfmon.nft`:
 
 ```nft
-table inet cfmon {
+table inet fw4 {
     set cf_v4 {
         type ipv4_addr
         flags interval, timeout
@@ -180,19 +179,23 @@ table inet cfmon {
 }
 ```
 
-Then reference the sets from your rules, e.g.:
+Then reference the sets from an fw4 chain, e.g. in the same include
+or via `/etc/firewall.user`:
 
 ```nft
-chain forward {
-    type filter hook forward priority filter; policy accept;
-    ip saddr @cfmon_cf_v4 drop
-    ip6 saddr @cfmon_cf_v6 drop
+table inet fw4 {
+    chain cfmon_forward {
+        type filter hook forward priority filter+10; policy accept;
+        ip saddr @cf_v4 drop
+        ip6 saddr @cf_v6 drop
+    }
 }
 ```
 
-On OpenWrt (fw4), add the table via `/etc/nftables.d/` includes or
-manage the table entirely outside fw4 — the daemon only touches the
-`cfmon` table, never your main firewall table.
+Apply with `service firewall restart` once after adding the include.
+The daemon then only flushes and re-adds *elements* of `cf_v4`/`cf_v6`
+at runtime — it never touches the rest of the fw4 table, and your
+rules survive across daemon restarts.
 
 If you only run IPv4, the IPv6 set can stay empty; the daemon skips
 adding elements to it when no IPv6 IPs are present.
@@ -212,7 +215,7 @@ The following values are compiled in at the top of `cfmon.c`:
 | `MAX_CACHE` | `4096` | Cached reverse-lookup entries |
 | `MAX_DOMAINS` | `128` | Maximum domains in the input file |
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
-| `NFT_TABLE` | `cfmon` | nftables table holding the sets |
+| `NFT_TABLE` | `inet fw4` | nftables table holding the sets |
 | `NFT_SET_V4` | `cf_v4` | IPv4 set name |
 | `NFT_SET_V6` | `cf_v6` | IPv6 set name |
 
