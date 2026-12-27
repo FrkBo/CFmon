@@ -6,6 +6,16 @@ involving a configurable list of domains and appends the observed IP
 addresses to two per-family files: `/etc/luci-uploads/dynipset1_ipv4.txt`
 and `/etc/luci-uploads/dynipset1_ipv6.txt`.
 
+## Use case
+
+CDNs can be very difficult to block. This module monitors the connection
+tracking table for connection to configured CDNs. If a new connection is
+observed, a configured IPSET file is updated and the connection tracking
+table is flushed immediately blocking the connection. Why is this handy?
+E.g. the Video section in the Chess.com app cannot be blocked without
+blocking the entire app. If you don't want to block the app, but do want
+to block the video, this module will block the video.
+
 ## How it works
 
 - Every 60 seconds the daemon re-reads the **domain input file**
