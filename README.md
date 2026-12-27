@@ -19,10 +19,14 @@ will block the video.
 
 ## Configuration
 
-Configuration is UCI, in **`/etc/config/cfmon`**. Each `config list`
-section defines one **named list**:
+Configuration is UCI, in **`/etc/config/cfmon`**. A `globals`
+section holds global settings, and each `config list` section
+defines one **named list**:
 
 ```
+config globals 'globals'
+	option interval '60'
+
 config list
 	option name 'cfmonlist1'
 	list domain 'cloudfront.net'
@@ -31,6 +35,16 @@ config list
 config list
 	option name 'cfmonlist2'
 	list domain 'amazonaws.com'
+```
+
+**`option interval`** is the number of seconds between conntrack
+scans. Accepted values are **10 to 10000** (default 60); the daemon
+clamps out-of-range values and logs a warning. It is editable both
+in LuCI (Network → CFmon → Global settings) and via the CLI:
+
+```sh
+uci set cfmon.@globals[0].interval='120'
+uci commit cfmon
 ```
 
 The list name is used for both the output files and the nftables
