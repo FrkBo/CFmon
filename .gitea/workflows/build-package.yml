@@ -67,8 +67,6 @@ jobs:
       - name: Install package dependencies
         working-directory: ${{ env.SDK_DIR }}
         run: |
-          # Prereqs for building our C package and the LuCI deps
-          make deflations 2>/dev/null || true
           make defconfig
           # Pull in the runtime deps so the package resolves cleanly
           ./scripts/feeds install luci-base luci-mod-rpc rpcd nftables-json || true
