@@ -48,7 +48,5 @@ return view.extend({
 		};
 
 		return m.render();
-	},
-
-	handleSave: form.form_handle_save
+	}
 });
