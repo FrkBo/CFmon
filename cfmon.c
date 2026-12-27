@@ -62,6 +62,7 @@
 #define NFT_TABLE        "inet fw4"
 
 static volatile sig_atomic_t running = 1;
+static volatile sig_atomic_t reload_requested = 0;
 
 /* Verbose mode (-v): raise per-cycle LOG_DEBUG lines to LOG_INFO. */
 static int verbose = 0;
@@ -96,6 +97,13 @@ static void on_signal(int sig)
     (void)sig;
     /* syslog() is not async-signal-safe, but a single short call here
      * is acceptable in practice for a monitoring daemon. */
+    if (sig == SIGHUP) {
+        /* procd sends SIGHUP on "service cfmon reload" / UCI commit
+         * (procd_add_reload_trigger): reload the config immediately
+         * instead of waiting for the next cycle. */
+        reload_requested = 1;
+        return;
+    }
     syslog(LOG_INFO, "received signal %d, shutting down", sig);
     running = 0;
 }
@@ -565,12 +573,18 @@ int main(int argc, char *argv[])
 
     signal(SIGTERM, on_signal);
     signal(SIGINT,  on_signal);
-    signal(SIGHUP,  SIG_IGN);
+    signal(SIGHUP,  on_signal);
 
     while (running) {
         int n_ips = 0, i, l;
 
-        /* re-read the config every cycle so edits take effect */
+        /* re-read the config every cycle, and immediately after a
+         * SIGHUP (procd reload trigger from LuCI "Save & Apply") */
+        if (reload_requested) {
+            reload_requested = 0;
+            syslog(LOG_INFO, "reload requested, re-reading config");
+        }
+
         if (load_config() == 0) {
             for (s = 0; s < CHECK_INTERVAL && running; s++)
                 sleep(1);
