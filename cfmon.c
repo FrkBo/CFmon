@@ -1,0 +1,619 @@
+/*
+ * cfmon - OpenWrt module that monitors the netfilter connection
+ *         tracking table for connections to configured CDN domains
+ *         and maintains per-list, per-family IP files plus nftables
+ *         sets used by the firewall to block them.
+ *
+ * Configuration is UCI, in /etc/config/cfmon:
+ *
+ *   config list
+ *       option name 'cfmonlist1'
+ *       list domain 'cloudfront.net'
+ *       list domain 'cloudfront-net.com'
+ *
+ *   config list
+ *       option name 'cfmonlist2'
+ *       list domain 'amazonaws.com'
+ *
+ * For each named list the daemon:
+ *   - reverse-resolves (PTR) every unique src/dst IP seen in TCP/UDP
+ *     conntrack entries; an IP matches a list when its PTR record
+ *     equals or is a subdomain of any of that list's domains
+ *   - appends newly matched IPs to
+ *       /etc/luci-uploads/<name>_ipv4.txt
+ *       /etc/luci-uploads/<name>_ipv6.txt
+ *   - flushes and re-populates the nftables sets <name>_v4 and
+ *     <name>_v6 in the fw4 table, in one atomic transaction
+ *
+ * The config is re-read every cycle, so edits take effect without a
+ * restart. Reverse-lookup results are cached for the daemon's
+ * lifetime, so each IP is looked up at most once.
+ *
+ * The daemon stays in the foreground; procd supervises it.
+ *
+ * Build:  cc -O2 -Wall -o cfmon cfmon.c
+ */
+
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <ctype.h>
+#include <errno.h>
+#include <getopt.h>
+#include <netdb.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <syslog.h>
+#include <unistd.h>
+
+#define CONNTRACK_FILE   "/proc/net/nf_conntrack"
+#define CONFIG_FILE      "/etc/config/cfmon"
+#define OUT_DIR          "/etc/luci-uploads"
+#define CHECK_INTERVAL   60             /* seconds between checks    */
+#define MAX_IPS          512            /* conntrack IPs per cycle   */
+#define MAX_CACHE        4096           /* cached reverse lookups    */
+#define MAX_LISTS        16             /* named lists in the config */
+#define MAX_DOMAINS      128            /* domains per list          */
+#define MAX_NAME         32             /* list name length          */
+#define FAIL_LOG_EVERY   30             /* log every Nth consecutive
+                                         * reverse-lookup failure    */
+
+#define NFT_TABLE        "inet fw4"
+
+static volatile sig_atomic_t running = 1;
+
+/* Verbose mode (-v): raise per-cycle LOG_DEBUG lines to LOG_INFO. */
+static int verbose = 0;
+
+#define CYCLE_LOG(level) (verbose ? LOG_INFO : (level))
+
+/* Consecutive reverse-lookup failures, used to rate-limit syslog. */
+static int dns_failures = 0;
+
+/* One configured list: a name and the domains whose PTR records
+ * should be tracked into that list's output files and nft sets. */
+struct list_cfg {
+    char name[MAX_NAME];
+    char domains[MAX_DOMAINS][NI_MAXHOST];
+    int  n_domains;
+};
+
+static struct list_cfg lists[MAX_LISTS];
+static int n_lists = 0;
+
+/* Reverse-lookup cache: one entry per IP ever seen. */
+struct cache_entry {
+    char ip[INET6_ADDRSTRLEN];
+    char ptr[NI_MAXHOST]; /* PTR record, empty if lookup failed */
+};
+
+static struct cache_entry cache[MAX_CACHE];
+static int n_cache = 0;
+
+static void on_signal(int sig)
+{
+    (void)sig;
+    /* syslog() is not async-signal-safe, but a single short call here
+     * is acceptable in practice for a monitoring daemon. */
+    syslog(LOG_INFO, "received signal %d, shutting down", sig);
+    running = 0;
+}
+
+static int ip_in_list(const char *ip, char list[][INET6_ADDRSTRLEN], int n)
+{
+    int i;
+    for (i = 0; i < n; i++)
+        if (strcmp(ip, list[i]) == 0)
+            return 1;
+    return 0;
+}
+
+/* Is this a usable list name? Only [A-Za-z0-9_-], since it becomes
+ * both a filename and an nft identifier. */
+static int valid_name(const char *s)
+{
+    size_t i, n = strlen(s);
+
+    if (n == 0 || n >= MAX_NAME)
+        return 0;
+    for (i = 0; i < n; i++)
+        if (!isalnum((unsigned char)s[i]) && s[i] != '_' && s[i] != '-')
+            return 0;
+    return 1;
+}
+
+/* Does hostname equal or fall under any domain of the given list? */
+static int host_in_list(const char *host, const struct list_cfg *l)
+{
+    int i;
+
+    for (i = 0; i < l->n_domains; i++) {
+        size_t dlen = strlen(l->domains[i]);
+        size_t hlen = strlen(host);
+
+        if (hlen >= dlen &&
+            strcmp(host + hlen - dlen, l->domains[i]) == 0 &&
+            (hlen == dlen || host[hlen - dlen - 1] == '.'))
+            return 1;
+    }
+    return 0;
+}
+
+/* Strip surrounding whitespace and quotes from a UCI value. */
+static void unquote(char *s)
+{
+    char *end;
+
+    while (*s == ' ' || *s == '\t')
+        s++;
+    end = s + strlen(s);
+    while (end > s && (end[-1] == '\n' || end[-1] == '\r' ||
+                       end[-1] == ' '  || end[-1] == '\t'))
+        *--end = '\0';
+    if (*s == '\'' || *s == '"') {
+        char q = *s++;
+        size_t len = strlen(s);
+        if (len && s[len - 1] == q)
+            s[len - 1] = '\0';
+        else
+            s--;
+    }
+}
+
+/* (Re)read the UCI config. Returns the number of lists loaded. */
+static int load_config(void)
+{
+    FILE *f = fopen(CONFIG_FILE, "r");
+    char line[512];
+    struct list_cfg *cur = NULL;
+    int n = 0;
+
+    n_lists = 0;
+
+    if (!f) {
+        syslog(LOG_ERR, "cannot open config %s: %s", CONFIG_FILE,
+               strerror(errno));
+        return 0;
+    }
+
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        char *eq;
+
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (p[0] == '\0' || p[0] == '#' || p[0] == '\n')
+            continue;
+
+        eq = strchr(p, '=');
+        if (!eq)
+            continue;
+        *eq = '\0';
+
+        /* option name 'foo'  /  list domain 'foo' */
+        if (strncmp(p, "option", 6) == 0) {
+            char *key = p + 6;
+            char *val = eq + 1;
+
+            while (*key == ' ' || *key == '\t')
+                key++;
+            unquote(val);
+
+            if (strcmp(key, "name") == 0) {
+                if (n >= MAX_LISTS) {
+                    syslog(LOG_WARNING, "too many lists (max %d), "
+                           "ignoring '%s'", MAX_LISTS, val);
+                    continue;
+                }
+                if (!valid_name(val)) {
+                    syslog(LOG_ERR, "invalid list name '%s' "
+                           "(use [A-Za-z0-9_-], max %d chars)",
+                           val, MAX_NAME - 1);
+                    continue;
+                }
+                cur = &lists[n++];
+                strncpy(cur->name, val, MAX_NAME - 1);
+                cur->name[MAX_NAME - 1] = '\0';
+                cur->n_domains = 0;
+            }
+        } else if (strncmp(p, "list", 4) == 0) {
+            char *key = p + 4;
+            char *val = eq + 1;
+
+            while (*key == ' ' || *key == '\t')
+                key++;
+            unquote(val);
+
+            if (cur && strcmp(key, "domain") == 0) {
+                if (cur->n_domains >= MAX_DOMAINS) {
+                    syslog(LOG_WARNING, "list '%s' has too many "
+                           "domains (max %d)", cur->name, MAX_DOMAINS);
+                    continue;
+                }
+                strncpy(cur->domains[cur->n_domains], val, NI_MAXHOST - 1);
+                cur->domains[cur->n_domains][NI_MAXHOST - 1] = '\0';
+                cur->n_domains++;
+            }
+        }
+    }
+    fclose(f);
+
+    n_lists = n;
+    if (n == 0) {
+        syslog(LOG_WARNING, "config %s defines no lists", CONFIG_FILE);
+    } else {
+        int i;
+        syslog(LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
+        for (i = 0; i < n; i++)
+            syslog(LOG_INFO, "  list '%s': %d domain(s)",
+                   lists[i].name, lists[i].n_domains);
+    }
+    return n;
+}
+
+/* Look up the cache entry for ip; resolve and cache the PTR on first
+ * sight. Returns the PTR record (empty string if the lookup failed)
+ * or NULL if the cache is full. */
+static const char *lookup_ptr(const char *ip)
+{
+    struct cache_entry *e;
+    int i;
+
+    for (i = 0; i < n_cache; i++)
+        if (strcmp(cache[i].ip, ip) == 0)
+            return cache[i].ptr;
+
+    if (n_cache >= MAX_CACHE) {
+        syslog(LOG_WARNING, "reverse-lookup cache full (%d), ignoring %s",
+               MAX_CACHE, ip);
+        return NULL;
+    }
+
+    e = &cache[n_cache];
+    strncpy(e->ip, ip, sizeof(e->ip) - 1);
+    e->ip[sizeof(e->ip) - 1] = '\0';
+    e->ptr[0] = '\0';
+
+    {
+        struct sockaddr_storage ss;
+        socklen_t slen = 0;
+
+        if (strchr(ip, ':')) {
+            struct sockaddr_in6 *sa = (struct sockaddr_in6 *)&ss;
+            sa->sin6_family = AF_INET6;
+            inet_pton(AF_INET6, ip, &sa->sin6_addr);
+            slen = sizeof(*sa);
+        } else {
+            struct sockaddr_in *sa = (struct sockaddr_in *)&ss;
+            sa->sin_family = AF_INET;
+            inet_pton(AF_INET, ip, &sa->sin_addr);
+            slen = sizeof(*sa);
+        }
+
+        if (slen &&
+            getnameinfo((struct sockaddr *)&ss, slen,
+                        e->ptr, sizeof(e->ptr), NULL, 0, NI_NAMEREQD) == 0) {
+            dns_failures = 0;
+        } else {
+            dns_failures++;
+            /* rate limit: log the first failure, then every
+             * FAIL_LOG_EVERY-th consecutive one */
+            if (dns_failures == 1 || dns_failures % FAIL_LOG_EVERY == 0)
+                syslog(LOG_WARNING,
+                       "reverse lookup failed for %s "
+                       "(consecutive failure #%d, errno %d)",
+                       ip, dns_failures, errno);
+        }
+    }
+
+    n_cache++;
+    return e->ptr;
+}
+
+/* Scan the conntrack table; collect unique src/dst IPs from TCP and
+ * UDP entries (both IPv4 and IPv6) into ips[]. */
+static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
+{
+    FILE *f = fopen(CONNTRACK_FILE, "r");
+    char line[1024];
+
+    if (!f) {
+        syslog(LOG_ERR, "cannot open %s: %s", CONNTRACK_FILE, strerror(errno));
+        return -1;
+    }
+
+    while (fgets(line, sizeof(line), f)) {
+        char tmp[1024], *saveptr, *tok;
+        int proto = -1;      /* IP protocol number, positional field */
+        char addrs[4][INET6_ADDRSTRLEN]; /* src/dst address values   */
+        int n_addrs = 0;
+        int field = 0;       /* positional field index               */
+
+        strncpy(tmp, line, sizeof(tmp) - 1);
+        tmp[sizeof(tmp) - 1] = '\0';
+
+        for (tok = strtok_r(tmp, " \t\n", &saveptr); tok;
+             tok = strtok_r(NULL, " \t\n", &saveptr), field++) {
+            char *eq = strchr(tok, '=');
+
+            /* The L4 protocol is a positional column, not a key=value
+             * pair: "<l3proto> <l3num> <l4name> <l4num> <timeout>
+             * <state> src=... dst=...". Field 3 is the protocol
+             * number; accept it when it is 6 (TCP) or 17 (UDP). */
+            if (!eq && (field == 3)) {
+                int p = atoi(tok);
+                if (p == 6 || p == 17)
+                    proto = p;
+                continue;
+            }
+
+            if (!eq)
+                continue;
+            *eq = '\0';
+
+            /* IPv4 and IPv6 entries both use src=/dst=; the family is
+             * determined later from the address content. */
+            if ((strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0 ||
+                 strcmp(tok, "src6") == 0 || strcmp(tok, "dst6") == 0) &&
+                n_addrs < 4) {
+                strncpy(addrs[n_addrs++], eq + 1, INET6_ADDRSTRLEN - 1);
+                addrs[n_addrs - 1][INET6_ADDRSTRLEN - 1] = '\0';
+            }
+        }
+
+        if (proto != 6 && proto != 17)
+            continue;
+
+        {
+            int a;
+            for (a = 0; a < n_addrs; a++) {
+                int ok;
+
+                if (strchr(addrs[a], ':'))
+                    ok = inet_pton(AF_INET6, addrs[a],
+                                   &(struct in6_addr){0}) == 1;
+                else
+                    ok = inet_pton(AF_INET, addrs[a],
+                                   &(struct in_addr){0}) == 1;
+
+                if (ok && !ip_in_list(addrs[a], ips, *n_ips) &&
+                    *n_ips < MAX_IPS) {
+                    strncpy(ips[*n_ips], addrs[a], INET6_ADDRSTRLEN - 1);
+                    ips[*n_ips][INET6_ADDRSTRLEN - 1] = '\0';
+                    (*n_ips)++;
+                }
+            }
+        }
+    }
+
+    fclose(f);
+    return 0;
+}
+
+/* Build "/etc/luci-uploads/<name>_ipv4.txt" or "..._ipv6.txt". */
+static void out_path(char *buf, size_t len, const char *name, int v6)
+{
+    snprintf(buf, len, "%s/%s_%s.txt", OUT_DIR, name,
+             v6 ? "ipv6" : "ipv4");
+}
+
+/* Append a single IP to its list's per-family output file. */
+static void append_ip(const char *name, const char *ip, const char *ptr)
+{
+    char path[512];
+    int v6 = strchr(ip, ':') != NULL;
+    FILE *f;
+
+    out_path(path, sizeof(path), name, v6);
+    f = fopen(path, "a");
+    if (!f) {
+        syslog(LOG_ERR, "cannot open %s: %s", path, strerror(errno));
+        return;
+    }
+    fprintf(f, "%s\n", ip);
+    fclose(f);
+    syslog(LOG_INFO, "list '%s': appended %s (%s) to %s", name, ip, ptr, path);
+}
+
+/* Read a per-family output file into ips[]; returns the number of
+ * IPs read (0 if the file does not exist yet). */
+static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN],
+                        int max)
+{
+    FILE *f = fopen(path, "r");
+    char line[256];
+    int n = 0;
+
+    if (!f)
+        return 0;
+
+    while (n < max && fgets(line, sizeof(line), f)) {
+        char *nl = strchr(line, '\n');
+
+        if (nl)
+            *nl = '\0';
+        if (line[0] == '\0')
+            continue;
+        strncpy(ips[n++], line, INET6_ADDRSTRLEN - 1);
+        ips[n - 1][INET6_ADDRSTRLEN - 1] = '\0';
+    }
+    fclose(f);
+    return n;
+}
+
+/* Append "add element <table> <set> { ... }" for one family, with no
+ * trailing comma after the last element (nft rejects "a, b, }"). */
+static void add_elements(char *script, size_t cap, size_t *off,
+                         const char *set, char ips[][INET6_ADDRSTRLEN],
+                         int n)
+{
+    int i;
+
+    if (n <= 0 || *off >= cap - 128)
+        return;
+
+    *off += (size_t)snprintf(script + *off, cap - *off,
+                             "add element %s %s { %s", NFT_TABLE, set, ips[0]);
+    for (i = 1; i < n && *off < cap - 64; i++)
+        *off += (size_t)snprintf(script + *off, cap - *off, ", %s", ips[i]);
+    *off += (size_t)snprintf(script + *off, cap - *off, "}\n");
+}
+
+/* Update every list's nft sets in ONE atomic transaction: ensure the
+ * sets exist, flush them, and re-add all elements from the per-list
+ * output files. nft -f applies the whole script as a single
+ * transaction, so the sets are never observed empty. */
+static int update_nft_sets(void)
+{
+    static char v4[MAX_IPS][INET6_ADDRSTRLEN];
+    static char v6[MAX_IPS][INET6_ADDRSTRLEN];
+    static char script[65536];
+    size_t off = 0;
+    char setname[64], path[512];
+    int i, n_v4, n_v6;
+    FILE *p;
+    int rc;
+
+    /* ensure each list's sets exist (self-heals after fw4 restarts),
+     * then flush them */
+    for (i = 0; i < n_lists && off < sizeof(script) - 512; i++) {
+        snprintf(setname, sizeof(setname), "%s_v4", lists[i].name);
+        off += (size_t)snprintf(script + off, sizeof(script) - off,
+            "add set %s %s { type ipv4_addr; flags interval, timeout;"
+            " timeout 24h; }\n"
+            "flush set %s %s\n",
+            NFT_TABLE, setname, NFT_TABLE, setname);
+
+        snprintf(setname, sizeof(setname), "%s_v6", lists[i].name);
+        off += (size_t)snprintf(script + off, sizeof(script) - off,
+            "add set %s %s { type ipv6_addr; flags interval, timeout;"
+            " timeout 24h; }\n"
+            "flush set %s %s\n",
+            NFT_TABLE, setname, NFT_TABLE, setname);
+    }
+
+    /* re-populate each list's sets from its output files */
+    for (i = 0; i < n_lists && off < sizeof(script) - 512; i++) {
+        snprintf(setname, sizeof(setname), "%s_v4", lists[i].name);
+        out_path(path, sizeof(path), lists[i].name, 0);
+        n_v4 = read_ip_file(path, v4, MAX_IPS);
+        add_elements(script, sizeof(script), &off, setname, v4, n_v4);
+
+        snprintf(setname, sizeof(setname), "%s_v6", lists[i].name);
+        out_path(path, sizeof(path), lists[i].name, 1);
+        n_v6 = read_ip_file(path, v6, MAX_IPS);
+        add_elements(script, sizeof(script), &off, setname, v6, n_v6);
+    }
+
+    syslog(LOG_INFO, "updating nft sets for %d list(s) atomically", n_lists);
+
+    p = popen("nft -f -", "w");
+    if (!p) {
+        syslog(LOG_ERR, "failed to run nft: %s", strerror(errno));
+        return -1;
+    }
+
+    fputs(script, p);
+    rc = pclose(p);
+
+    if (rc == -1) {
+        syslog(LOG_ERR, "nft failed: %s", strerror(errno));
+        return -1;
+    }
+    if (WIFEXITED(rc) && WEXITSTATUS(rc) != 0) {
+        syslog(LOG_ERR, "nft transaction failed with status %d; "
+               "sets left unchanged", WEXITSTATUS(rc));
+        return -1;
+    }
+    return 0;
+}
+
+int main(int argc, char *argv[])
+{
+    /* static so the daemon doesn't stack-allocate several MB */
+    static char ips[MAX_IPS][INET6_ADDRSTRLEN];  /* unique conntrack IPs */
+    static char written[MAX_LISTS][MAX_IPS][INET6_ADDRSTRLEN]; /* per list */
+    static int  n_written[MAX_LISTS];
+    int s, c;
+
+    while ((c = getopt(argc, argv, "fvh")) != -1) {
+        switch (c) {
+        case 'f':
+            /* always foreground; procd supervises the process */
+            break;
+        case 'v':
+            verbose = 1;
+            break;
+        case 'h':
+            printf("usage: %s [-f] [-v]\n"
+                   "  -f  stay in the foreground (default)\n"
+                   "  -v  verbose: log per-cycle details to syslog\n"
+                   "  -h  this help\n", argv[0]);
+            return 0;
+        default:
+            fprintf(stderr, "try '%s -h'\n", argv[0]);
+            return 2;
+        }
+    }
+
+    openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
+    syslog(LOG_INFO, "cfmon starting (pid %d)%s", (int)getpid(),
+           verbose ? " [verbose]" : "");
+    syslog(LOG_INFO, "config: %s, interval: %ds, output: %s/<list>_{ipv4,ipv6}.txt",
+           CONFIG_FILE, CHECK_INTERVAL, OUT_DIR);
+
+    signal(SIGTERM, on_signal);
+    signal(SIGINT,  on_signal);
+    signal(SIGHUP,  SIG_IGN);
+
+    while (running) {
+        int n_ips = 0, i, l;
+
+        /* re-read the config every cycle so edits take effect */
+        if (load_config() == 0) {
+            for (s = 0; s < CHECK_INTERVAL && running; s++)
+                sleep(1);
+            continue;
+        }
+
+        if (scan_conntrack(ips, &n_ips) == 0) {
+            int n_appended = 0;
+
+            syslog(CYCLE_LOG(LOG_DEBUG), "%d unique IP(s) in conntrack, %d cached",
+                   n_ips, n_cache);
+
+            for (i = 0; i < n_ips; i++) {
+                const char *ptr = lookup_ptr(ips[i]);
+
+                if (!ptr || ptr[0] == '\0')
+                    continue;
+
+                /* an IP may match several lists */
+                for (l = 0; l < n_lists; l++) {
+                    if (!host_in_list(ptr, &lists[l]))
+                        continue;
+                    if (n_written[l] >= MAX_IPS)
+                        continue;
+                    if (ip_in_list(ips[i], written[l], n_written[l]))
+                        continue;
+
+                    append_ip(lists[l].name, ips[i], ptr);
+                    strncpy(written[l][n_written[l]++], ips[i],
+                            INET6_ADDRSTRLEN - 1);
+                    n_appended++;
+                }
+            }
+
+            if (n_appended > 0)
+                update_nft_sets();
+        }
+
+        for (s = 0; s < CHECK_INTERVAL && running; s++)
+            sleep(1);
+    }
+
+    syslog(LOG_INFO, "cfmon stopping (cache %d entries)", n_cache);
+    closelog();
+    return 0;
+}
