@@ -49,7 +49,7 @@ to block the video, this module will block the video.
   update per cycle, and none if neither file changed. The update runs
   as a single atomic `nft -f` transaction, so the sets are never
   observed empty.
-- The daemon stays in the foreground; systemd or procd supervise it.
+- The daemon stays in the foreground; procd supervises it.
 
 ## Domain input file
 
@@ -98,21 +98,20 @@ This produces the `cfmon` binary.
 
 ```
 usage: cfmon [-f] [-v]
-  -f  stay in the foreground (the default; systemd and procd
-      supervise the process, so there is no daemon mode)
+  -f  stay in the foreground (the default; procd supervises
+      the process, so there is no daemon mode)
   -v  verbose: raise the per-cycle detail lines from LOG_DEBUG
       to LOG_INFO and log the domain list whenever it changes
   -h  print usage and exit
 ```
 
 All output goes to syslog regardless of options. To test without
-installing, run the freshly built binary directly as root and watch
-syslog in another terminal:
+installing, run the freshly built binary directly and watch syslog
+in another terminal:
 
 ```sh
-sudo ./cfmon -fv &
-sudo journalctl -u cfmon -f     # systemd distros
-# or: logread -f                # OpenWrt
+./cfmon -v &
+logread -f                        # follow syslog
 ```
 
 Ctrl-C (or `kill`) shuts it down cleanly.
@@ -120,32 +119,15 @@ Ctrl-C (or `kill`) shuts it down cleanly.
 ## Install
 
 ```sh
-sudo make install
+make install
 ```
 
 Installs:
 
 - `/usr/bin/cfmon` — the daemon
 - `/etc/init.d/cfmon` — OpenWrt procd init script
-- `/etc/systemd/system/cfmon.service` — systemd unit
 
 ## Enable
-
-### systemd (Debian, Ubuntu, Fedora, Arch, ...)
-
-```sh
-sudo systemctl daemon-reload
-sudo systemctl enable --now cfmon
-sudo systemctl status cfmon
-```
-
-Logs go to the journal:
-
-```sh
-journalctl -u cfmon -f
-```
-
-### OpenWrt
 
 ```sh
 /etc/init.d/cfmon enable      # start on boot
@@ -158,7 +140,7 @@ restarted automatically if it crashes.
 
 ## Logging
 
-All logging goes to syslog (`journalctl -u cfmon` / `logread -e cfmon`):
+All logging goes to syslog (`logread -e cfmon`):
 
 - Startup banner with pid and configuration; shutdown line with totals.
 - Each newly appended IP, including its PTR record.
@@ -253,12 +235,6 @@ The following values are compiled in at the top of `cfmon.c`:
 ## Uninstall
 
 ```sh
-# systemd
-sudo systemctl disable --now cfmon
-sudo rm /etc/systemd/system/cfmon.service /usr/bin/cfmon
-sudo systemctl daemon-reload
-
-# OpenWrt
 /etc/init.d/cfmon stop; /etc/init.d/cfmon disable
 rm /etc/init.d/cfmon /usr/bin/cfmon
 ```
