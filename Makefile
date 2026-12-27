@@ -1,23 +1,51 @@
-CC       ?= cc
-CFLAGS   ?= -O2 -Wall -Wextra
-PREFIX   ?= /usr
-BINDIR   := $(PREFIX)/bin
-INITDIR  := /etc/init.d
-CONFDIR  := /etc/config
+include $(TOPDIR)/rules.mk
 
-all: cfmon
+PKG_NAME:=cfmon
+PKG_VERSION:=1.0
+PKG_RELEASE:=1
 
-cfmon: cfmon.c
-	$(CC) $(CFLAGS) -o $@ $<
+PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@gmail.com>
+PKG_LICENSE:=MIT
 
-install: cfmon
-	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(INITDIR) $(DESTDIR)$(CONFDIR)
-	install -m 755 cfmon $(DESTDIR)$(BINDIR)/cfmon
-	install -m 755 etc/init.d/cfmon $(DESTDIR)$(INITDIR)/cfmon
-	# only install the sample config if one is not already present,
-	# so upgrades do not clobber the user's lists
-	[ -f $(DESTDIR)$(CONFDIR)/cfmon ] || \
-	    install -m 644 etc/config/cfmon $(DESTDIR)$(CONFDIR)/cfmon
+include $(INCLUDE_DIR)/package.mk
 
-clean:
-	rm -f cfmon
+define Package/cfmon
+  SECTION:=net
+  CATEGORY:=Network
+  TITLE:=Monitor conntrack for CDN domains and populate nft sets
+  DEPENDS:=+nftables-json
+endef
+
+define Package/cfmon/description
+  Monitors the netfilter connection tracking table for TCP/UDP
+  connections to configured CDN domains (reverse-DNS matched),
+  appends observed IPs to per-list, per-family files in
+  /etc/luci-uploads and keeps nftables sets in the fw4 table in
+  sync. Configured via UCI in /etc/config/cfmon.
+endef
+
+define Build/Prepare
+	mkdir -p $(PKG_BUILD_DIR)
+	$(CP) ./cfmon.c $(PKG_BUILD_DIR)/
+endef
+
+define Build/Compile
+	$(TARGET_CC) $(TARGET_CFLAGS) -o $(PKG_BUILD_DIR)/cfmon \
+		$(PKG_BUILD_DIR)/cfmon.c
+endef
+
+define Package/cfmon/install
+	$(INSTALL_DIR) $(1)/usr/bin
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/cfmon $(1)/usr/bin/cfmon
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) ./etc/init.d/cfmon $(1)/etc/init.d/cfmon
+	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_CONF) ./etc/config/cfmon $(1)/etc/config/cfmon
+endef
+
+define Package/cfmon/postinst
+	# enable the service on first install
+	/etc/init.d/cfmon enable
+endef
+
+$(eval $(call BuildPackage,cfmon))
