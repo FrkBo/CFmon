@@ -103,13 +103,55 @@ without a restart.
   updating nftables both require it).
 - No external library dependencies.
 
-## Build
+## Build (OpenWrt package, apk)
+
+OpenWrt 24.10 and later (including 25.x) use **apk** instead of
+opkg/ipk. The root `Makefile` is a standard OpenWrt package
+Makefile, so cfmon builds as a proper `.apk` package through the
+OpenWrt build system / SDK:
 
 ```sh
-make
+# from the OpenWrt SDK or build root, with this repo as the package
+# source (e.g. in your feeds or via src-link):
+make package/cfmon/compile
 ```
 
-This produces the `cfmon` binary.
+The resulting package lands in `bin/packages/<arch>/base/cfmon_1.0-1.<arch>.apk`.
+
+Install it on the router:
+
+```sh
+scp bin/packages/*/*/cfmon_*.apk root@192.168.1.1:/tmp/
+ssh root@192.168.1.1 'apk add --allow-untrusted /tmp/cfmon_*.apk'
+```
+
+`apk add` installs the files, records the package metadata under
+`/lib/apk/packages/cfmon/`, and the package's postinst enables the
+service. You do not create anything in `/lib/apk/packages` by hand —
+apk-tools manages that directory for installed packages.
+
+Verify:
+
+```sh
+apk info cfmon                 # package installed?
+/etc/init.d/cfmon status
+logread -e cfmon
+```
+
+### Standalone build (testing only)
+
+For quick testing outside the OpenWrt build system, a plain
+Makefile is provided:
+
+```sh
+make -f Makefile.standalone
+./cfmon -v &
+logread -f
+```
+
+`make -f Makefile.standalone install` copies the binary, init script
+and sample config onto the device by hand — fine for experimentation,
+but the `.apk` package is the supported way to install and upgrade.
 
 ## Command-line options
 
@@ -132,28 +174,21 @@ logread -f                        # follow syslog
 
 Ctrl-C (or `kill`) shuts it down cleanly.
 
-## Install
-
-```sh
-make install
-```
-
-Installs:
-
-- `/usr/bin/cfmon` — the daemon
-- `/etc/init.d/cfmon` — OpenWrt procd init script
-- `/etc/config/cfmon` — the sample UCI config, **only if not already
-  present**, so re-installing never clobbers your lists
-
-The repository mirrors the install layout:
+## What the package installs
 
 | Repo path | Installed to |
 |---|---|
-| `cfmon` (built) | `/usr/bin/cfmon` |
+| `cfmon.c` (compiled) | `/usr/bin/cfmon` |
 | `etc/init.d/cfmon` | `/etc/init.d/cfmon` |
 | `etc/config/cfmon` | `/etc/config/cfmon` |
 
-## Enable
+The repository mirrors the install layout. The package's postinst
+runs `/etc/init.d/cfmon enable` on first install, so the daemon
+starts on boot immediately.
+
+## Enable / disable
+
+With the package this happens automatically on install. Manually:
 
 ```sh
 /etc/init.d/cfmon enable      # start on boot
@@ -246,6 +281,9 @@ Compile-time values at the top of `cfmon.c`:
 ## Uninstall
 
 ```sh
-/etc/init.d/cfmon stop; /etc/init.d/cfmon disable
-rm /etc/init.d/cfmon /usr/bin/cfmon /etc/config/cfmon
+apk del cfmon
+rm -f /etc/luci-uploads/cfmonlist*_ipv*.txt
 ```
+
+(The UCI config is preserved by apk on removal; delete
+`/etc/config/cfmon` manually if you want it gone.)
