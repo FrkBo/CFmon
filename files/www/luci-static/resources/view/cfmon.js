@@ -1,0 +1,54 @@
+'use strict';
+'require view.base';
+'require ui';
+'require uci';
+'require form';
+
+return view.extend({
+	load: function() {
+		return uci.load('cfmon');
+	},
+
+	render: function() {
+		var s, o;
+		var m = new form.Map('cfmon', _('CFmon'),
+			_('Monitor the connection tracking table for connections to '
+			  + 'the domains below and keep the nftables sets in sync. '
+			  + 'Each named list produces its own output files in '
+			  + '/etc/luci-uploads and its own nft set pair (fw4). '
+			  + 'Changes take effect on the next daemon cycle (within a minute).'));
+
+		/* Named lists: add via "Add", remove via the trash icon */
+		s = m.section(form.TypedSection, 'list', _('Monitored lists'),
+			_('Each list has a name and one or more domains. The name is '
+			  + 'used for the output files /etc/luci-uploads/<name>_ipv4.txt '
+			  + 'and _ipv6.txt, and for the nft sets <name>_v4 / <name>_v6.'));
+		s.anonymous = true;
+		s.addremove = true;
+		s.sortable = true;
+
+		o = s.option(form.Value, 'name', _('List name'),
+			_('Used as filename and nft set name. Only letters, digits, '
+			  + 'underscores and hyphens (max 31 characters).'));
+		o.datatype = 'and("maxlength(31)", regpath("^[A-Za-z0-9_-]+$"))';
+		o.required = true;
+
+		/* Domains per list: DynamicList gives add/remove row buttons */
+		o = s.option(form.DynamicList, 'domain', _('Domains'),
+			_('One domain per row. An IP matches when its reverse DNS '
+			  + '(PTR) record equals a domain or is a subdomain of it, '
+			  + 'e.g. cloudfront.net matches '
+			  + 'server-13-249-160-15.fra60.r.cloudfront.net.'));
+		o.optional = false;
+		o.datatype = 'hostname';
+		o.remove = function(ev, btn, section) {
+			if (uci.changed('cfmon') && Object.keys(uci.sections('cfmon', 'list')).length <= 1)
+				return ui.addError('cfmon', _('At least one list must remain'));
+			return form.Value.prototype.remove.call(this, ev, btn, section);
+		};
+
+		return m.render();
+	},
+
+	handleSave: form.form_handle_save
+});
