@@ -18,6 +18,14 @@ start_service() {
     procd_close_instance
 }
 
+# Reload the daemon (SIGHUP) when the UCI config changes, e.g. when
+# saved from LuCI or via "uci commit cfmon". The daemon re-reads
+# /etc/config/cfmon immediately on SIGHUP.
 service_triggers() {
     procd_add_reload_trigger "cfmon"
+}
+
+# Also allow an explicit reload: "/etc/init.d/cfmon reload"
+reload() {
+    procd_send_signal cfmon HUP
 }
