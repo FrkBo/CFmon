@@ -145,8 +145,13 @@ Installs:
 - `/etc/config/cfmon` — the sample UCI config, **only if not already
   present**, so re-installing never clobbers your lists
 
-The repository mirrors the install layout: the sample config lives at
-`etc/config/cfmon` and is copied to `/etc/config/cfmon`.
+The repository mirrors the install layout:
+
+| Repo path | Installed to |
+|---|---|
+| `cfmon` (built) | `/usr/bin/cfmon` |
+| `etc/init.d/cfmon` | `/etc/init.d/cfmon` |
+| `etc/config/cfmon` | `/etc/config/cfmon` |
 
 ## Enable
 
