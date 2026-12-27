@@ -16,7 +16,19 @@ return view.extend({
 			  + 'the domains below and keep the nftables sets in sync. '
 			  + 'Each named list produces its own output files in '
 			  + '/etc/luci-uploads and its own nft set pair (fw4). '
-			  + 'Changes take effect on the next daemon cycle (within a minute).'));
+			  + 'Changes take effect immediately (the daemon reloads on save).'));
+
+		/* Global settings: check interval */
+		s = m.section(form.NamedSection, 'globals', 'globals',
+			_('Global settings'));
+		s.anonymous = true;
+
+		o = s.option(form.Value, 'interval', _('Check interval (seconds)'),
+			_('Seconds between connection tracking scans. '
+			  + 'Accepted values: 10 to 10000. Default: 60.'));
+		o.datatype = 'and("uinteger", range(10, 10000))';
+		o.default = 60;
+		o.required = true;
 
 		/* Named lists: add via "Add", remove via the trash icon */
 		s = m.section(form.TypedSection, 'list', _('Monitored lists'),
