@@ -13,7 +13,7 @@ cfmon: cfmon.c
 install: cfmon
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(INITDIR) $(DESTDIR)$(CONFDIR)
 	install -m 755 cfmon $(DESTDIR)$(BINDIR)/cfmon
-	install -m 755 cfmon.init $(DESTDIR)$(INITDIR)/cfmon
+	install -m 755 etc/init.d/cfmon $(DESTDIR)$(INITDIR)/cfmon
 	# only install the sample config if one is not already present,
 	# so upgrades do not clobber the user's lists
 	[ -f $(DESTDIR)$(CONFDIR)/cfmon ] || \
