@@ -179,12 +179,14 @@ Ctrl-C (or `kill`) shuts it down cleanly.
 | Repo path | Installed to |
 |---|---|
 | `cfmon.c` (compiled) | `/usr/bin/cfmon` |
-| `etc/init.d/cfmon` | `/etc/init.d/cfmon` |
-| `etc/config/cfmon` | `/etc/config/cfmon` |
+| `files/etc/init.d/cfmon` | `/etc/init.d/cfmon` |
+| `files/etc/config/cfmon` | `/etc/config/cfmon` |
 
-The repository mirrors the install layout. The package's postinst
-runs `/etc/init.d/cfmon enable` on first install, so the daemon
-starts on boot immediately.
+The `files/` tree is the OpenWrt package convention: everything
+under it is copied into the router's filesystem with the path below
+`files/` preserved. The package's postinst runs
+`/etc/init.d/cfmon enable` on first install, so the daemon starts on
+boot immediately.
 
 ## Enable / disable
 
