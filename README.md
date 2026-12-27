@@ -59,6 +59,22 @@ uci commit cfmon
 The daemon re-reads the config every cycle, so edits take effect
 without a restart.
 
+### LuCI web interface
+
+If `luci-base` is installed (it comes with the default OpenWrt
+image), the package adds a **Network → CFmon** page to LuCI:
+
+- **Add a list** with the *Add* button; **delete** it with the trash
+  icon. The name field validates `[A-Za-z0-9_-]`, max 31 chars —
+  the same rules the daemon enforces.
+- **Add/remove domains per list** with the *Add* / trash buttons on
+  each domain row (a `DynamicList` widget).
+- *Save & Apply* writes `/etc/config/cfmon`; the daemon picks the
+  changes up on its next cycle (within a minute) — no restart needed.
+
+The page reads and writes the same UCI config as the CLI above, so
+the two are fully interchangeable.
+
 ## How it works
 
 - Every 60 seconds the daemon re-reads `/etc/config/cfmon`, then
