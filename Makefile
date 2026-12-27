@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cfmon
 PKG_VERSION:=1.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 
 PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@gmail.com>
 PKG_LICENSE:=MIT
@@ -13,7 +13,7 @@ define Package/cfmon
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Monitor conntrack for CDN domains and populate nft sets
-  DEPENDS:=+nftables-json
+  DEPENDS:=+nftables-json +luci-base
 endef
 
 define Package/cfmon/description
@@ -21,7 +21,8 @@ define Package/cfmon/description
   connections to configured CDN domains (reverse-DNS matched),
   appends observed IPs to per-list, per-family files in
   /etc/luci-uploads and keeps nftables sets in the fw4 table in
-  sync. Configured via UCI in /etc/config/cfmon.
+  sync. Configured via UCI in /etc/config/cfmon, with a LuCI page
+  under Network -> CFmon.
 endef
 
 define Build/Prepare
@@ -35,8 +36,9 @@ define Build/Compile
 endef
 
 # The build system copies the whole ./files tree into the package
-# (files/etc/init.d/cfmon -> /etc/init.d/cfmon, etc.), so only the
-# compiled binary needs an explicit install step here.
+# (files/etc/... -> /etc/..., files/www/... -> /www/..., and
+# files/root/... -> /...), so only the compiled binary needs an
+# explicit install step here.
 define Package/cfmon/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/cfmon $(1)/usr/bin/cfmon
