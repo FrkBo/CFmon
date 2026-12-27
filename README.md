@@ -136,13 +136,17 @@ Ctrl-C (or `kill`) shuts it down cleanly.
 
 ```sh
 make install
-install -m 644 cfmon.config /etc/config/cfmon   # if not present yet
 ```
 
 Installs:
 
 - `/usr/bin/cfmon` — the daemon
 - `/etc/init.d/cfmon` — OpenWrt procd init script
+- `/etc/config/cfmon` — the sample UCI config, **only if not already
+  present**, so re-installing never clobbers your lists
+
+The repository mirrors the install layout: the sample config lives at
+`etc/config/cfmon` and is copied to `/etc/config/cfmon`.
 
 ## Enable
 
