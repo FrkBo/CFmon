@@ -50,7 +50,12 @@
 #define CONNTRACK_FILE   "/proc/net/nf_conntrack"
 #define CONFIG_FILE      "/etc/config/cfmon"
 #define OUT_DIR          "/etc/luci-uploads"
-#define CHECK_INTERVAL   60             /* seconds between checks    */
+#define CHECK_INTERVAL   60             /* default seconds between
+                                         * checks; overridden by
+                                         * 'option interval' in the
+                                         * config's global section */
+#define MIN_INTERVAL     10             /* accepted interval range */
+#define MAX_INTERVAL     10000
 #define MAX_IPS          512            /* conntrack IPs per cycle   */
 #define MAX_CACHE        4096           /* cached reverse lookups    */
 #define MAX_LISTS        16             /* named lists in the config */
@@ -82,6 +87,10 @@ struct list_cfg {
 
 static struct list_cfg lists[MAX_LISTS];
 static int n_lists = 0;
+
+/* Check interval in seconds, read from 'option interval' in the
+ * config's global section; clamped to [MIN_INTERVAL, MAX_INTERVAL]. */
+static int check_interval = CHECK_INTERVAL;
 
 /* Reverse-lookup cache: one entry per IP ever seen. */
 struct cache_entry {
@@ -176,8 +185,10 @@ static int load_config(void)
     char line[512];
     struct list_cfg *cur = NULL;
     int n = 0;
+    int in_global = 0;
 
     n_lists = 0;
+    check_interval = CHECK_INTERVAL;
 
     if (!f) {
         syslog(LOG_ERR, "cannot open config %s: %s", CONFIG_FILE,
@@ -199,7 +210,19 @@ static int load_config(void)
             continue;
         *eq = '\0';
 
-        /* option name 'foo'  /  list domain 'foo' */
+        /* section headers: "config list" / "config globals" */
+        if (strncmp(p, "config", 6) == 0) {
+            char *sect = eq + 1;
+            while (*sect == ' ' || *sect == '\t')
+                sect++;
+            in_global = (strcmp(sect, "global") == 0);
+            if (!in_global && strncmp(sect, "list", 4) != 0)
+                cur = NULL;
+            continue;
+        }
+
+        /* option name 'foo'  /  list domain 'foo'  /
+         * option interval '60' (in the global section) */
         if (strncmp(p, "option", 6) == 0) {
             char *key = p + 6;
             char *val = eq + 1;
@@ -207,6 +230,20 @@ static int load_config(void)
             while (*key == ' ' || *key == '\t')
                 key++;
             unquote(val);
+
+            if (in_global && strcmp(key, "interval") == 0) {
+                long iv = strtol(val, NULL, 10);
+
+                if (iv < MIN_INTERVAL || iv > MAX_INTERVAL) {
+                    syslog(LOG_WARNING,
+                           "interval %ld out of range (%d-%d), "
+                           "using %d", iv, MIN_INTERVAL, MAX_INTERVAL,
+                           check_interval);
+                } else {
+                    check_interval = (int)iv;
+                }
+                continue;
+            }
 
             if (strcmp(key, "name") == 0) {
                 if (n >= MAX_LISTS) {
@@ -568,8 +605,9 @@ int main(int argc, char *argv[])
     openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
     syslog(LOG_INFO, "cfmon starting (pid %d)%s", (int)getpid(),
            verbose ? " [verbose]" : "");
-    syslog(LOG_INFO, "config: %s, interval: %ds, output: %s/<list>_{ipv4,ipv6}.txt",
-           CONFIG_FILE, CHECK_INTERVAL, OUT_DIR);
+    syslog(LOG_INFO, "config: %s, output: %s/<list>_{ipv4,ipv6}.txt "
+           "(interval from config, default %ds)",
+           CONFIG_FILE, OUT_DIR, CHECK_INTERVAL);
 
     signal(SIGTERM, on_signal);
     signal(SIGINT,  on_signal);
@@ -586,7 +624,7 @@ int main(int argc, char *argv[])
         }
 
         if (load_config() == 0) {
-            for (s = 0; s < CHECK_INTERVAL && running; s++)
+            for (s = 0; s < check_interval && running; s++)
                 sleep(1);
             continue;
         }
@@ -623,7 +661,7 @@ int main(int argc, char *argv[])
                 update_nft_sets();
         }
 
-        for (s = 0; s < CHECK_INTERVAL && running; s++)
+        for (s = 0; s < check_interval && running; s++)
             sleep(1);
     }
 
