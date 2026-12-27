@@ -34,13 +34,12 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/cfmon.c
 endef
 
+# The build system copies the whole ./files tree into the package
+# (files/etc/init.d/cfmon -> /etc/init.d/cfmon, etc.), so only the
+# compiled binary needs an explicit install step here.
 define Package/cfmon/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/cfmon $(1)/usr/bin/cfmon
-	$(INSTALL_DIR) $(1)/etc/init.d
-	$(INSTALL_BIN) ./etc/init.d/cfmon $(1)/etc/init.d/cfmon
-	$(INSTALL_DIR) $(1)/etc/config
-	$(INSTALL_CONF) ./etc/config/cfmon $(1)/etc/config/cfmon
 endef
 
 define Package/cfmon/postinst
