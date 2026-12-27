@@ -1,0 +1,241 @@
+# cfmon
+
+An OpenWrt module that monitors the netfilter connection tracking
+table for **TCP and UDP** connections (IPv4 and IPv6) to configured
+CDN domains, and maintains per-list IP files plus nftables sets that
+the firewall uses to block them.
+
+## Use case
+
+CDNs can be very difficult to block. This module monitors the
+connection tracking table for connections to configured CDNs. If a
+new connection is observed, the list's IP file is updated and the
+nftables sets are repopulated, so the next packets from that IP are
+blocked. Why is this handy? E.g. the video section in the Chess.com
+app cannot be blocked without blocking the entire app. If you don't
+want to block the app, but do want to block the video, this module
+will block the video.
+
+## Configuration
+
+Configuration is UCI, in **`/etc/config/cfmon`**. Each `config list`
+section defines one **named list**:
+
+```
+config list
+	option name 'cfmonlist1'
+	list domain 'cloudfront.net'
+	list domain 'cloudfront-net.com'
+
+config list
+	option name 'cfmonlist2'
+	list domain 'amazonaws.com'
+```
+
+The list name is used for both the output files and the nftables
+sets:
+
+| List `cfmonlist1` | Path |
+|---|---|
+| IPv4 output | `/etc/luci-uploads/cfmonlist1_ipv4.txt` |
+| IPv6 output | `/etc/luci-uploads/cfmonlist1_ipv6.txt` |
+| nft set (v4) | `fw4/cfmonlist1_v4` |
+| nft set (v6) | `fw4/cfmonlist1_v6` |
+
+Limits: 16 lists (`MAX_LISTS`), 128 domains per list (`MAX_DOMAINS`).
+Names may contain `A-Z a-z 0-9 _ -` only (max 31 chars), since they
+become both filenames and nft identifiers.
+
+Manage it with the uci CLI:
+
+```sh
+uci add cfmon list
+uci set cfmon.@list[-1].name='cfmonlist3'
+uci add_list cfmon.@list[-1].domain='akamaiedge.net'
+uci commit cfmon
+```
+
+The daemon re-reads the config every cycle, so edits take effect
+without a restart.
+
+## How it works
+
+- Every 60 seconds the daemon re-reads `/etc/config/cfmon`, then
+  scans `/proc/net/nf_conntrack`.
+- Only **TCP (protocol 6)** and **UDP (protocol 17)** entries are
+  considered; ICMP, GRE and other tracked protocols are skipped (the
+  protocol is read from the positional column in the conntrack line).
+  Both address families are supported: IPv4 and IPv6 entries both use
+  the `src=`/`dst=` keys — the family is determined from the address
+  content (a colon means IPv6).
+- Every unique IP from those entries is **reverse-resolved** (PTR).
+  An IP matches a list when its PTR record equals or is a subdomain
+  of any of that list's domains — e.g. `cloudfront.net` matches
+  `server-13-249-160-15.fra60.r.cloudfront.net`, but
+  `notcloudfront.net` does not.
+- Reverse-lookup results are **cached** for the daemon's lifetime, so
+  each IP is looked up at most once; cached PTRs are re-evaluated
+  against the current config, so config edits apply to cached IPs too.
+- Newly matched IPs are appended to that list's per-family output
+  file, one IP per line, deduplicated. Each file holds a single
+  address family, so it can be fed to `ipset restore` or firewall
+  includes without family sniffing.
+- Whenever any output file changed, the daemon **flushes and
+  re-populates every list's nft sets** (`<name>_v4` / `<name>_v6` in
+  `inet fw4`) in a single atomic `nft -f` transaction — no firewall
+  restart, so there is no connection blip, and the sets are never
+  observed empty. At most one update per cycle.
+- The daemon **creates missing sets** automatically, so the sets
+  survive `service firewall restart` without manual re-creation.
+- The daemon stays in the foreground; procd supervises it.
+
+## Requirements
+
+- OpenWrt with netfilter connection tracking exposed at
+  `/proc/net/nf_conntrack`.
+- A C compiler (`gcc` or `musl-gcc`).
+- A working DNS resolver that serves PTR records. CDN PTRs are
+  public, but internal-only DNS without reverse zones will never
+  match — verify with `dig -x <ip>` on the router.
+- `/etc/config/cfmon` must exist and define at least one list.
+- The daemon runs as root (reading the full conntrack table and
+  updating nftables both require it).
+- No external library dependencies.
+
+## Build
+
+```sh
+make
+```
+
+This produces the `cfmon` binary.
+
+## Command-line options
+
+```
+usage: cfmon [-f] [-v]
+  -f  stay in the foreground (the default; procd supervises
+      the process, so there is no daemon mode)
+  -v  verbose: raise the per-cycle detail lines from LOG_DEBUG
+      to LOG_INFO
+  -h  print usage and exit
+```
+
+All output goes to syslog. To test without installing, run the
+freshly built binary directly and watch syslog in another terminal:
+
+```sh
+./cfmon -v &
+logread -f                        # follow syslog
+```
+
+Ctrl-C (or `kill`) shuts it down cleanly.
+
+## Install
+
+```sh
+make install
+install -m 644 cfmon.config /etc/config/cfmon   # if not present yet
+```
+
+Installs:
+
+- `/usr/bin/cfmon` — the daemon
+- `/etc/init.d/cfmon` — OpenWrt procd init script
+
+## Enable
+
+```sh
+/etc/init.d/cfmon enable      # start on boot
+/etc/init.d/cfmon start
+logread -e cfmon              # check syslog output
+```
+
+The procd instance is configured with `respawn`, so the daemon is
+restarted automatically if it crashes.
+
+## Logging
+
+All logging goes to syslog (`logread -e cfmon`):
+
+- Startup banner with pid and configuration; shutdown line.
+- Each loaded list with its domain count.
+- Each newly appended IP, with the list name and PTR record.
+- Reverse-lookup failures are rate limited: the first failure, then
+  every 30th consecutive one.
+- Per-cycle counts at `LOG_DEBUG` level (visible with `-v`).
+- nft set updates: element counts, and an error line if `nft` fails.
+
+## nftables setup
+
+The daemon maintains one set pair per list in OpenWrt's `inet fw4`
+table and **creates them if missing**, so no manual setup is needed.
+Reference them from an fw4 chain to actually block the IPs, e.g. via
+`/etc/nftables.d/cfmon.nft`:
+
+```nft
+table inet fw4 {
+    chain cfmon_forward {
+        type filter hook forward priority filter+10; policy accept;
+        ip  saddr @cfmonlist1_v4 drop
+        ip6 saddr @cfmonlist1_v6 drop
+
+        ip  saddr @cfmonlist2_v4 drop
+        ip6 saddr @cfmonlist2_v6 drop
+    }
+}
+```
+
+Add a matching line pair for each list you want blocked, then apply
+once with `service firewall restart`. The daemon only touches set
+*elements* (and creates sets that don't exist yet) — it never modifies
+your chains or rules.
+
+If you only run IPv4, the IPv6 sets stay empty; the daemon skips
+adding elements to them when no IPv6 IPs are present.
+
+## Configuration reference
+
+Compile-time values at the top of `cfmon.c`:
+
+| Define | Default | Meaning |
+|---|---|---|
+| `CONFIG_FILE` | `/etc/config/cfmon` | UCI configuration |
+| `CONNTRACK_FILE` | `/proc/net/nf_conntrack` | Conntrack table location |
+| `OUT_DIR` | `/etc/luci-uploads` | Output directory |
+| `NFT_TABLE` | `inet fw4` | nftables table holding the sets |
+| `CHECK_INTERVAL` | `60` | Seconds between checks |
+| `MAX_IPS` | `512` | Conntrack IPs per cycle |
+| `MAX_CACHE` | `4096` | Cached reverse-lookup entries |
+| `MAX_LISTS` | `16` | Named lists in the config |
+| `MAX_DOMAINS` | `128` | Domains per list |
+| `MAX_NAME` | `32` | Maximum list name length |
+| `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
+
+## Notes
+
+- Reverse DNS can lag: a brand-new CDN edge IP without a PTR record
+  yet won't match until the record exists.
+- The reverse-lookup cache stores PTR records and is never
+  invalidated, so an IP that changes ownership keeps its old PTR
+  until the daemon is restarted (unlikely for CDN ranges).
+- Removing a domain from the config stops *new* matches, but IPs
+  already written to the output files stay there — the daemon never
+  removes entries. Prune the files (the sets follow on the next
+  update) if you need to forget an IP.
+- Output files are append-only and deduplicated in memory; restarting
+  the daemon resets the in-memory lists, so an IP already in a file
+  may be appended once more after a restart.
+- The IPv6 file for a list is only created when the first IPv6 IP is
+  matched.
+- To cover *all* ranges of a CDN rather than observed connections,
+  providers publish lists — e.g. Amazon's at
+  <https://ip-ranges.amazonaws.com/ip-ranges.json> (filter
+  `service == "CLOUDFRONT"`).
+
+## Uninstall
+
+```sh
+/etc/init.d/cfmon stop; /etc/init.d/cfmon disable
+rm /etc/init.d/cfmon /usr/bin/cfmon /etc/config/cfmon
+```
