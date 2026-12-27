@@ -2,6 +2,12 @@
 #
 # Installed to /etc/config/cfmon on the router.
 #
+# Global settings:
+#
+#   option interval   seconds between conntrack scans (10-10000,
+#                     default 60). Also editable in LuCI under
+#                     Network -> CFmon.
+#
 # Each `config list` section defines one named list. The name is used
 # for:
 #   - the output files  /etc/luci-uploads/<name>_ipv4.txt
@@ -15,13 +21,18 @@
 # the list's domains or is a subdomain of it, e.g. `cloudfront.net`
 # matches `server-13-249-160-15.fra60.r.cloudfront.net`.
 #
-# The daemon re-reads this file every cycle: edits take effect without
-# a restart. You can also manage it with the uci CLI:
+# The daemon re-reads this file every cycle and immediately on a
+# procd reload (LuCI "Save & Apply"): edits take effect without a
+# restart. You can also manage it with the uci CLI:
 #
+#   uci set cfmon.@globals[0].interval='120'
 #   uci add cfmon list
 #   uci set cfmon.@list[-1].name='cfmonlist3'
 #   uci add_list cfmon.@list[-1].domain='akamaiedge.net'
 #   uci commit cfmon
+
+config globals 'globals'
+	option interval '60'
 
 config list
 	option name 'cfmonlist1'
