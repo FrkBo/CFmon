@@ -69,10 +69,23 @@
 static volatile sig_atomic_t running = 1;
 static volatile sig_atomic_t reload_requested = 0;
 
-/* Verbose mode (-v): raise per-cycle LOG_DEBUG lines to LOG_INFO. */
-static int verbose = 0;
+/* Log levels (option loglevel in the config's global section):
+ *   0 = quiet  - nothing to syslog except fatal errors
+ *   1 = basic  - one line per cycle: new connections identified
+ *   2 = full   - basic, plus every blocked IP address and nft
+ *                set updates
+ * Errors and warnings (bad config, nft failures, DNS failures)
+ * are logged at every level so problems never go invisible. */
+#define LOG_QUIET  0
+#define LOG_BASIC  1
+#define LOG_FULL   2
 
-#define CYCLE_LOG(level) (verbose ? LOG_INFO : (level))
+static int loglevel = LOG_BASIC;
+
+#define CF_LOG(min, ...) do { \
+	if (loglevel >= (min)) \
+		syslog(__VA_ARGS__); \
+} while (0)
 
 /* Consecutive reverse-lookup failures, used to rate-limit syslog. */
 static int dns_failures = 0;
