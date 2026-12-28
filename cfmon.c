@@ -338,8 +338,9 @@ static int load_config(void)
 }
 
 /* Is this address in a range that is never routable on the public
- * internet (private, loopback, link-local, ULA)? Such addresses can
- * never PTR-match a CDN domain, so skip the reverse lookup. */
+ * internet (this-network, private, loopback, link-local, CGNAT,
+ * multicast, ULA)? Such addresses can never PTR-match a CDN domain,
+ * so skip the reverse lookup. */
 static int nonroutable_ip(const char *ip)
 {
     struct in_addr a4;
@@ -348,17 +349,21 @@ static int nonroutable_ip(const char *ip)
     if (inet_pton(AF_INET, ip, &a4) == 1) {
         const unsigned char *b = (const unsigned char *)&a4;
 
-        return b[0] == 10 ||                           /* 10.0.0.0/8 */
+        return b[0] == 0 ||                            /* 0.0.0.0/8 */
+               b[0] == 10 ||                           /* 10.0.0.0/8 */
                b[0] == 127 ||                          /* 127.0.0.0/8 */
                (b[0] == 172 && (b[1] & 0xf0) == 16) || /* 172.16.0.0/12 */
                (b[0] == 192 && b[1] == 168) ||         /* 192.168.0.0/16 */
-               (b[0] == 169 && b[1] == 254);           /* 169.254.0.0/16 */
+               (b[0] == 169 && b[1] == 254) ||         /* 169.254.0.0/16 */
+               (b[0] == 100 && (b[1] & 0xc0) == 64) || /* 100.64.0.0/10 */
+               (b[0] & 0xf0) == 224;                   /* 224.0.0.0/4 */
     }
     if (inet_pton(AF_INET6, ip, &a6) == 1) {
         const unsigned char *b = a6.s6_addr;
 
         return (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || /* fe80::/10 */
-               (b[0] & 0xfe) == 0xfc;                     /* fc00::/7 */
+               (b[0] & 0xfe) == 0xfc ||                     /* fc00::/7 */
+               (b[0] == 0 && b[15] == 1);                   /* ::1 */
     }
     return 0;
 }
