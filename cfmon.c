@@ -74,11 +74,20 @@
                                          * global section. */
 #define MIN_LOG_LIMIT    0              /* 0 = log no detailed lines */
 #define MAX_LOG_LIMIT    512            /* = MAX_IPS per cycle       */
-#define MAX_OUT_BYTES    16384          /* output file size limit; when
+#define DEFAULT_OUT_LIMIT 16384         /* default output file size
+                                         * limit in bytes; when
                                          * exceeded, the same number of
                                          * oldest entries as were
                                          * appended this cycle are
-                                         * dropped (rotation)         */
+                                         * dropped (rotation).
+                                         * Overridden by 'option
+                                         * out_limit' in the config's
+                                         * global section. */
+#define MIN_OUT_LIMIT  1024             /* a single IPv6 line plus
+                                         * margin; below this the
+                                         * rotation would drop more
+                                         * than it keeps */
+#define MAX_OUT_LIMIT  1048576          /* 1 MiB sanity cap          */
 
 #define NFT_TABLE        "inet fw4"
 
@@ -126,6 +135,11 @@ static int check_interval = CHECK_INTERVAL;
 /* Maximum detailed per-IP syslog lines per cycle, read from 'option
  * log_limit' in the config's global section; 0 disables them. */
 static int log_limit = DEFAULT_LOG_LIMIT;
+
+/* Output file size limit in bytes, read from 'option out_limit' in
+ * the config's global section; above it the oldest entries are
+ * rotated out. */
+static long out_limit = DEFAULT_OUT_LIMIT;
 
 /* Reverse-lookup cache: one entry per IP ever seen. */
 struct cache_entry {
@@ -228,6 +242,7 @@ static int load_config(void)
     check_interval = CHECK_INTERVAL;
     loglevel = LOG_BASIC;
     log_limit = DEFAULT_LOG_LIMIT;
+    out_limit = DEFAULT_OUT_LIMIT;
 
     if (!f) {
         syslog(LOG_ERR, "cannot open config %s: %s", CONFIG_FILE,
@@ -311,6 +326,20 @@ static int load_config(void)
                            log_limit);
                 } else {
                     log_limit = (int)ll;
+                }
+                continue;
+            }
+
+            if (in_global && strcmp(key, "out_limit") == 0) {
+                long ol = strtol(val, NULL, 10);
+
+                if (ol < MIN_OUT_LIMIT || ol > MAX_OUT_LIMIT) {
+                    syslog(LOG_WARNING,
+                           "out_limit %ld out of range (%d-%d), "
+                           "using %ld", ol, MIN_OUT_LIMIT, MAX_OUT_LIMIT,
+                           out_limit);
+                } else {
+                    out_limit = ol;
                 }
                 continue;
             }
@@ -674,8 +703,8 @@ static int rotate_out_file(const char *path, int n_drop)
         return -1;
     }
     CF_LOG(LOG_BASIC, LOG_INFO,
-           "rotated %s: dropped %d oldest entr%s (limit %d bytes)",
-           path, dropped, dropped == 1 ? "y" : "ies", MAX_OUT_BYTES);
+           "rotated %s: dropped %d oldest entr%s (limit %ld bytes)",
+           path, dropped, dropped == 1 ? "y" : "ies", out_limit);
     return 0;
 }
 
@@ -919,7 +948,7 @@ int main(int argc, char *argv[])
                     fseek(fs, 0, SEEK_END);
                     fsize = ftell(fs);
                     fclose(fs);
-                    if (fsize > MAX_OUT_BYTES) {
+                    if (fsize > out_limit) {
                         if (rotate_out_file(rpath, n_rotated[li][fam]) == 0)
                             n_rotated[li][fam] = 0;
                     }
