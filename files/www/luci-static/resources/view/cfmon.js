@@ -26,9 +26,19 @@ return view.extend({
 		o = s.option(form.Value, 'interval', _('Check interval (seconds)'),
 			_('Seconds between connection tracking scans. '
 			  + 'Accepted values: 10 to 10000. Default: 60.'));
-		o.datatype = 'and("uinteger", range(10, 10000))';
+		o.datatype = 'uinteger';
 		o.default = 60;
 		o.required = true;
+		/* range check without relying on the range() datatype syntax:
+		 * return an error string to reject the value, null/undefined
+		 * to accept it */
+		o.validate = function(section_id, value) {
+			var iv = parseInt(value, 10);
+
+			if (isNaN(iv) || iv < 10 || iv > 10000)
+				return _('Interval must be between 10 and 10000 seconds');
+			return null;
+		};
 
 		/* Named lists: add via "Add", remove via the trash icon */
 		s = m.section(form.TypedSection, 'list', _('Monitored lists'),
