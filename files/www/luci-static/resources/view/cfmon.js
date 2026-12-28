@@ -1,5 +1,5 @@
 'use strict';
-'require view.base';
+'require view';
 'require ui';
 'require uci';
 'require form';
