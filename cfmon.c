@@ -212,41 +212,53 @@ static int load_config(void)
 
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
-        char *eq;
+        char *kw, *key = NULL, *val = "", *s;
 
         while (*p == ' ' || *p == '\t')
             p++;
         if (p[0] == '\0' || p[0] == '#' || p[0] == '\n')
             continue;
 
-        eq = strchr(p, '=');
-        if (!eq)
+        /* UCI syntax is whitespace-separated: "keyword [key] [value]".
+         * Split the line into tokens in place. */
+        kw = p;
+        for (s = p; *s && *s != ' ' && *s != '\t'; s++)
+            ;
+        if (!*s)
             continue;
-        *eq = '\0';
+        *s++ = '\0';
+        while (*s == ' ' || *s == '\t')
+            s++;
 
-        /* section headers: "config list" / "config globals" (the
-         * OpenWrt convention) or "config global" */
-        if (strncmp(p, "config", 6) == 0) {
-            char *sect = eq + 1;
-            while (*sect == ' ' || *sect == '\t')
-                sect++;
+        /* section headers: "config list" / "config globals 'globals'"
+         * (the OpenWrt convention) or "config global" */
+        if (strcmp(kw, "config") == 0) {
+            char *sect = s;
+            for (s = sect; *s && *s != ' ' && *s != '\t'; s++)
+                ;
+            /* a quoted section name may follow; it is ignored */
             in_global = (strcmp(sect, "global") == 0 ||
                          strcmp(sect, "globals") == 0);
-            if (!in_global && strncmp(sect, "list", 4) != 0)
+            if (!in_global && strcmp(sect, "list") != 0)
                 cur = NULL;
             continue;
         }
 
-        /* option name 'foo'  /  list domain 'foo'  /
-         * option interval '60' (in the global section) */
-        if (strncmp(p, "option", 6) == 0) {
-            char *key = p + 6;
-            char *val = eq + 1;
+        /* option/list lines: "option name 'foo'"  /
+         * "list domain 'foo'"  /
+         * "option interval '60'" (in the global section) */
+        key = s;
+        for (s = key; *s && *s != ' ' && *s != '\t'; s++)
+            ;
+        if (*s) {
+            *s++ = '\0';
+            while (*s == ' ' || *s == '\t')
+                s++;
+            unquote(s);
+            val = s;
+        }
 
-            while (*key == ' ' || *key == '\t')
-                key++;
-            unquote(val);
-
+        if (strcmp(kw, "option") == 0) {
             if (in_global && strcmp(key, "loglevel") == 0) {
                 int ll = -1;
 
@@ -298,14 +310,7 @@ static int load_config(void)
                 cur->name[MAX_NAME - 1] = '\0';
                 cur->n_domains = 0;
             }
-        } else if (strncmp(p, "list", 4) == 0) {
-            char *key = p + 4;
-            char *val = eq + 1;
-
-            while (*key == ' ' || *key == '\t')
-                key++;
-            unquote(val);
-
+        } else if (strcmp(kw, "list") == 0) {
             if (cur && strcmp(key, "domain") == 0) {
                 if (cur->n_domains >= MAX_DOMAINS) {
                     syslog(LOG_WARNING, "list '%s' has too many "
