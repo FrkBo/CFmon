@@ -170,8 +170,9 @@ static int host_in_list(const char *host, const struct list_cfg *l)
     return 0;
 }
 
-/* Strip surrounding whitespace and quotes from a UCI value. */
-static void unquote(char *s)
+/* Strip surrounding whitespace and quotes from a UCI value.
+ * Returns the pointer to the first character of the value. */
+static char *unquote(char *s)
 {
     char *end;
 
@@ -189,6 +190,7 @@ static void unquote(char *s)
         else
             s--;
     }
+    return s;
 }
 
 /* (Re)read the UCI config. Returns the number of lists loaded. */
@@ -252,10 +254,7 @@ static int load_config(void)
             ;
         if (*s) {
             *s++ = '\0';
-            while (*s == ' ' || *s == '\t')
-                s++;
-            unquote(s);
-            val = s;
+            val = unquote(s);
         }
 
         if (strcmp(kw, "option") == 0) {
