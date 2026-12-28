@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cfmon
 PKG_VERSION:=1.0
-PKG_RELEASE:=4
+PKG_RELEASE:=5
 
 PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@gmail.com>
 PKG_LICENSE:=MIT
@@ -10,16 +10,19 @@ PKG_LICENSE:=MIT
 include $(INCLUDE_DIR)/package.mk
 
 # LuCI UI dependencies (OpenWrt 24.10+/25.x):
-#   luci-base     - core JS framework (view.extend, form.Map, uci)
-#   luci-mod-rpc  - rpcd-based JSON-RPC backend the views talk to
-#   luci-mod-admin-full pulls in both plus the admin UI; depending on
-#   the individual packages keeps cfmon usable on slim images that
-#   still ship luci-base + luci-mod-rpc.
+#   luci-base  - core JS framework (view.extend, form.Map, uci) and
+#                the rpcd uci-access plugin the view talks to
+#   rpcd       - hosts the uci-access plugin; the ACL grant in
+#                files/root/usr/share/rpcd/acl.d/ permits read/write
+#                on the cfmon config only
+# The daemon shells out to the nft binary shipped with firewall4, so
+# no nftables package dependency is needed; luci-mod-rpc is a legacy
+# module this view never calls.
 define Package/cfmon
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Monitor conntrack for CDN domains and populate nft sets
-  DEPENDS:=+nftables-json +luci-base +luci-mod-rpc +rpcd
+  DEPENDS:=+luci-base +rpcd
 endef
 
 define Package/cfmon/description
