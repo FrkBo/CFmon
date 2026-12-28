@@ -71,9 +71,11 @@ static volatile sig_atomic_t reload_requested = 0;
 
 /* Log levels (option loglevel in the config's global section):
  *   0 = quiet  - nothing to syslog except fatal errors
- *   1 = basic  - one line per cycle: new connections identified
- *   2 = full   - basic, plus every blocked IP address and nft
- *                set updates
+ *   1 = basic  - one line per cycle: new connections identified,
+ *                plus one line per newly identified connection
+ *                naming the IP address and its domain (PTR)
+ *   2 = full   - basic, plus nft set updates and per-list output
+ *                file paths
  * Errors and warnings (bad config, nft failures, DNS failures)
  * are logged at every level so problems never go invisible. */
 #define LOG_QUIET  0
@@ -545,7 +547,7 @@ static void append_ip(const char *name, const char *ip, const char *ptr)
     }
     fprintf(f, "%s\n", ip);
     fclose(f);
-    CF_LOG(LOG_FULL, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
+    CF_LOG(LOG_BASIC, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
            ip, ptr, name, path);
 }
 
