@@ -64,11 +64,16 @@
 #define MAX_NAME         32             /* list name length          */
 #define FAIL_LOG_EVERY   30             /* log every Nth consecutive
                                          * reverse-lookup failure    */
-#define MAX_LOG_IPS      20             /* detailed per-IP syslog
-                                         * lines per cycle; the rest
-                                         * are summarized in one
-                                         * line (no syslog flood on
-                                         * the startup burst)        */
+#define DEFAULT_LOG_LIMIT 20            /* default detailed per-IP
+                                         * syslog lines per cycle;
+                                         * the rest are summarized in
+                                         * one line (no syslog flood
+                                         * on the startup burst).
+                                         * Overridden by 'option
+                                         * log_limit' in the config's
+                                         * global section. */
+#define MIN_LOG_LIMIT    0              /* 0 = log no detailed lines */
+#define MAX_LOG_LIMIT    512            /* = MAX_IPS per cycle       */
 
 #define NFT_TABLE        "inet fw4"
 
@@ -112,6 +117,10 @@ static int n_lists = 0;
 /* Check interval in seconds, read from 'option interval' in the
  * config's global section; clamped to [MIN_INTERVAL, MAX_INTERVAL]. */
 static int check_interval = CHECK_INTERVAL;
+
+/* Maximum detailed per-IP syslog lines per cycle, read from 'option
+ * log_limit' in the config's global section; 0 disables them. */
+static int log_limit = DEFAULT_LOG_LIMIT;
 
 /* Reverse-lookup cache: one entry per IP ever seen. */
 struct cache_entry {
@@ -213,6 +222,7 @@ static int load_config(void)
     n_lists = 0;
     check_interval = CHECK_INTERVAL;
     loglevel = LOG_BASIC;
+    log_limit = DEFAULT_LOG_LIMIT;
 
     if (!f) {
         syslog(LOG_ERR, "cannot open config %s: %s", CONFIG_FILE,
@@ -282,6 +292,20 @@ static int load_config(void)
                            val, loglevel);
                 } else {
                     loglevel = ll;
+                }
+                continue;
+            }
+
+            if (in_global && strcmp(key, "log_limit") == 0) {
+                long ll = strtol(val, NULL, 10);
+
+                if (ll < MIN_LOG_LIMIT || ll > MAX_LOG_LIMIT) {
+                    syslog(LOG_WARNING,
+                           "log_limit %ld out of range (%d-%d), "
+                           "using %d", ll, MIN_LOG_LIMIT, MAX_LOG_LIMIT,
+                           log_limit);
+                } else {
+                    log_limit = (int)ll;
                 }
                 continue;
             }
@@ -796,8 +820,8 @@ int main(int argc, char *argv[])
                         continue;
 
                     append_ip(lists[l].name, ips[i], ptr,
-                              n_logged < MAX_LOG_IPS);
-                    if (n_logged < MAX_LOG_IPS)
+                              n_logged < log_limit);
+                    if (n_logged < log_limit)
                         n_logged++;
                     strncpy(written[l][n_written[l]++], ips[i],
                             INET6_ADDRSTRLEN - 1);
@@ -809,7 +833,7 @@ int main(int argc, char *argv[])
                 CF_LOG(LOG_BASIC, LOG_INFO,
                        "%d further connection(s) identified but not "
                        "logged (limit %d per cycle)",
-                       n_appended - n_logged, MAX_LOG_IPS);
+                       n_appended - n_logged, log_limit);
 
             if (n_appended > 0)
                 update_nft_sets();
