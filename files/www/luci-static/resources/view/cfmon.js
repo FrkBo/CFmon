@@ -40,6 +40,18 @@ return view.extend({
 			return null;
 		};
 
+		/* log level dropdown */
+		o = s.option(form.ListValue, 'loglevel', _('Log level'),
+			_('quiet: no syslog output (except errors). '
+			  + 'basic: one line per interval with the number of new '
+			  + 'identified connections. '
+			  + 'full: basic, plus every blocked IP address.'));
+		o.value('quiet', _('quiet (no logging)'));
+		o.value('basic', _('basic (per-interval summary)'));
+		o.value('full', _('full (per-IP details)'));
+		o.default = 'basic';
+		o.required = true;
+
 		/* Named lists: add via "Add", remove via the trash icon */
 		s = m.section(form.TypedSection, 'list', _('Monitored lists'),
 			_('Each list has a name and one or more domains. The name is '
