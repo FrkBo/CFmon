@@ -34,6 +34,7 @@ endef
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) ./cfmon.c $(PKG_BUILD_DIR)/
+	$(CP) ./files $(PKG_BUILD_DIR)/
 endef
 
 define Build/Compile
@@ -41,10 +42,10 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/cfmon.c
 endef
 
-# The build system copies the whole ./files tree into the package
+# The build system copies $(PKG_BUILD_DIR)/files into the package
 # (files/etc/... -> /etc/..., files/www/... -> /www/..., and
-# files/root/... -> /...), so only the compiled binary needs an
-# explicit install step here.
+# files/root/... -> /...), which Build/Prepare above stages; so only
+# the compiled binary needs an explicit install step here.
 define Package/cfmon/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/cfmon $(1)/usr/bin/cfmon
