@@ -357,6 +357,7 @@ Compile-time values at the top of `cfmon.c`:
 | `MAX_NAME` | `32` | Maximum list name length |
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
 | `DEFAULT_LOG_LIMIT` | `20` | Default detailed per-IP syslog lines per cycle; overridden by `option log_limit` (0-512, 0 disables) |
+| `MAX_OUT_BYTES` | `16384` | Output file size limit; above it the oldest entries are rotated out |
 
 ## Notes
 
@@ -366,12 +367,20 @@ Compile-time values at the top of `cfmon.c`:
   invalidated, so an IP that changes ownership keeps its old PTR
   until the daemon is restarted (unlikely for CDN ranges).
 - Removing a domain from the config stops *new* matches, but IPs
-  already written to the output files stay there — the daemon never
-  removes entries. Prune the files (the sets follow on the next
-  update) if you need to forget an IP.
+  already written to the output files stay there — the daemon only
+  removes entries through rotation (below). Prune the files (the sets
+  follow on the next update) if you need to forget an IP sooner.
 - Output files are append-only and deduplicated in memory; restarting
   the daemon resets the in-memory lists, so an IP already in a file
   may be appended once more after a restart.
+- **Rotation:** when an output file exceeds `MAX_OUT_BYTES` (16 KB),
+  the daemon rewrites it without its first *n* lines, where *n* is the
+  number of entries appended to that file during the cycle — so the
+  file loses exactly as many of the oldest entries as it gained, and
+  stays near the limit. The nft sets are rebuilt from the files right
+  after, so rotated-out IPs also leave the firewall sets. The
+  in-memory dedupe lists are untouched, so a rotated-out IP that is
+  seen again can be re-appended.
 - The daemon creates the output directory (if missing) and **both**
   the IPv4 and IPv6 output file for every configured list right after
   loading the config; existing files are left untouched.
