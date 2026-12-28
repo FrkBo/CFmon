@@ -337,6 +337,32 @@ static int load_config(void)
     return n;
 }
 
+/* Is this address in a range that is never routable on the public
+ * internet (private, loopback, link-local, ULA)? Such addresses can
+ * never PTR-match a CDN domain, so skip the reverse lookup. */
+static int nonroutable_ip(const char *ip)
+{
+    struct in_addr a4;
+    struct in6_addr a6;
+
+    if (inet_pton(AF_INET, ip, &a4) == 1) {
+        const unsigned char *b = (const unsigned char *)&a4;
+
+        return b[0] == 10 ||                           /* 10.0.0.0/8 */
+               b[0] == 127 ||                          /* 127.0.0.0/8 */
+               (b[0] == 172 && (b[1] & 0xf0) == 16) || /* 172.16.0.0/12 */
+               (b[0] == 192 && b[1] == 168) ||         /* 192.168.0.0/16 */
+               (b[0] == 169 && b[1] == 254);           /* 169.254.0.0/16 */
+    }
+    if (inet_pton(AF_INET6, ip, &a6) == 1) {
+        const unsigned char *b = a6.s6_addr;
+
+        return (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || /* fe80::/10 */
+               (b[0] & 0xfe) == 0xfc;                     /* fc00::/7 */
+    }
+    return 0;
+}
+
 /* Look up the cache entry for ip; resolve and cache the PTR on first
  * sight. Returns the PTR record (empty string if the lookup failed)
  * or NULL if the cache is full. */
@@ -675,7 +701,14 @@ int main(int argc, char *argv[])
             int n_appended = 0;
 
             for (i = 0; i < n_ips; i++) {
-                const char *ptr = lookup_ptr(ips[i]);
+                const char *ptr;
+
+                /* skip private/loopback/link-local/ULA addresses:
+                 * they can never match a public CDN domain */
+                if (nonroutable_ip(ips[i]))
+                    continue;
+
+                ptr = lookup_ptr(ips[i]);
 
                 if (!ptr || ptr[0] == '\0')
                     continue;
