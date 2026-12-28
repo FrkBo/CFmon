@@ -40,6 +40,7 @@
 #include <errno.h>
 #include <getopt.h>
 #include <netdb.h>
+#include <sys/stat.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -532,6 +533,40 @@ static void out_path(char *buf, size_t len, const char *name, int v6)
              v6 ? "ipv6" : "ipv4");
 }
 
+/* Make sure the output directory exists (mkdir -p semantics). It may
+ * be missing on a fresh boot before LuCI has created it; fopen() then
+ * fails with ENOENT. Returns 0 on success. */
+static int ensure_out_dir(void)
+{
+    if (mkdir(OUT_DIR, 0755) == 0 || errno == EEXIST)
+        return 0;
+    syslog(LOG_ERR, "cannot create %s: %s", OUT_DIR, strerror(errno));
+    return -1;
+}
+
+/* Create the per-family output files for every configured list if
+ * they do not exist yet, so both <name>_ipv4.txt and <name>_ipv6.txt
+ * are always present. Existing files are left untouched. */
+static void ensure_out_files(void)
+{
+    char path[512];
+    int i, v6;
+
+    for (i = 0; i < n_lists; i++) {
+        for (v6 = 0; v6 < 2; v6++) {
+            FILE *f;
+
+            out_path(path, sizeof(path), lists[i].name, v6);
+            f = fopen(path, "a");
+            if (!f)
+                syslog(LOG_ERR, "cannot create %s: %s", path,
+                       strerror(errno));
+            else
+                fclose(f);
+        }
+    }
+}
+
 /* Append a single IP to its list's per-family output file. */
 static void append_ip(const char *name, const char *ip, const char *ptr)
 {
@@ -719,6 +754,11 @@ int main(int argc, char *argv[])
                 sleep(1);
             continue;
         }
+
+        /* output directory and per-list files must exist before the
+         * first append; retry every cycle in case of a later failure */
+        if (ensure_out_dir() == 0)
+            ensure_out_files();
 
         if (scan_conntrack(ips, &n_ips) == 0) {
             int n_appended = 0;
