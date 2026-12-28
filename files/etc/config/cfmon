@@ -19,6 +19,12 @@
 #                               output file each IP was written to
 #                     Numeric 0/1/2 are accepted as aliases.
 #
+#   option log_limit   maximum detailed per-IP syslog lines per
+#                     cycle (0-512, default 20). Further identifications
+#                     in the same cycle are counted and reported in a
+#                     single summary line; 0 logs no detailed lines at
+#                     all. Keeps a startup burst from flooding syslog.
+#
 # Each `config list` section defines one named list. The name is used
 # for:
 #   - the output files  /etc/luci-uploads/<name>_ipv4.txt
