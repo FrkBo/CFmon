@@ -255,6 +255,11 @@ All logging goes to syslog (`logread -e cfmon`):
   domain** (PTR record) plus the matched list — logged at both the
   `basic` and `full` log levels, e.g.
   `blocked 13.249.160.15 (server-13-249-160-15.fra60.r.cloudfront.net) for list 'cfmonlist1' -> /etc/luci-uploads/cfmonlist1_ipv4.txt`.
+  To keep a startup burst from flooding syslog, at most **20 detailed
+  lines per cycle** are logged (`MAX_LOG_IPS`); any further
+  identifications in the same cycle are counted and reported in a
+  single summary line, and the per-cycle summary always shows the
+  full total.
 - Reverse-lookup failures are rate limited: the first failure, then
   every 30th consecutive one.
 - Per-cycle counts at `LOG_DEBUG` level (visible with `-v`).
@@ -306,6 +311,7 @@ Compile-time values at the top of `cfmon.c`:
 | `MAX_DOMAINS` | `128` | Domains per list |
 | `MAX_NAME` | `32` | Maximum list name length |
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
+| `MAX_LOG_IPS` | `20` | Detailed per-IP syslog lines per cycle; the rest are summarized |
 
 ## Notes
 
