@@ -251,11 +251,15 @@ All logging goes to syslog (`logread -e cfmon`):
 
 - Startup banner with pid and configuration; shutdown line.
 - Each loaded list with its domain count.
-- Each newly appended IP, with the list name and PTR record.
+- Each newly identified connection, naming the **IP address and its
+  domain** (PTR record) plus the matched list — logged at both the
+  `basic` and `full` log levels, e.g.
+  `blocked 13.249.160.15 (server-13-249-160-15.fra60.r.cloudfront.net) for list 'cfmonlist1' -> /etc/luci-uploads/cfmonlist1_ipv4.txt`.
 - Reverse-lookup failures are rate limited: the first failure, then
   every 30th consecutive one.
 - Per-cycle counts at `LOG_DEBUG` level (visible with `-v`).
-- nft set updates: element counts, and an error line if `nft` fails.
+- At `full` level, additionally: nft set updates with element counts,
+  and an error line if `nft` fails.
 
 ## nftables setup
 
