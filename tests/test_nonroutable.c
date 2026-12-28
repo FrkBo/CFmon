@@ -103,7 +103,8 @@ int main(void)
     /* --- IPv6: boundaries just outside each range --- */
     check("::2", 0);                /* after ::1 */
     check("fe7f:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 0); /* before fe80::/10 */
-    check("fc00::/16 neighbor", 0); /* placeholder, replaced below */
+    check("fbff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", 1); /* inside fc00::/7 */
+    check("fa00::1", 0);            /* before fc00::/7 */
     check("ff00::1", 0);            /* multicast v6: NOT skipped */
     check("64:ff9a::1", 0);         /* before 64:ff9b::/96 */
     check("64:ff9c::1", 0);         /* after 64:ff9b::/96 */
