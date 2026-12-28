@@ -35,12 +35,12 @@ return view.extend({
 		 * range checks apply to any value that is entered */
 		o.validate = function(section_id, value) {
 			if (value === null || value === undefined || value === '')
-				return null;
+				return true;
 			var iv = parseInt(value, 10);
 
 			if (isNaN(iv) || iv < 10 || iv > 10000)
 				return _('Interval must be between 10 and 10000 seconds');
-			return null;
+			return true;
 		};
 
 		o = s.option(form.Value, 'log_limit', _('Log limit (lines per cycle)'),
@@ -54,12 +54,12 @@ return view.extend({
 		/* empty = use the default (the daemon falls back to 20) */
 		o.validate = function(section_id, value) {
 			if (value === null || value === undefined || value === '')
-				return null;
+				return true;
 			var ll = parseInt(value, 10);
 
 			if (isNaN(ll) || ll < 0 || ll > 512)
 				return _('Log limit must be between 0 and 512');
-			return null;
+			return true;
 		};
 
 		o = s.option(form.Value, 'out_limit', _('Output file size limit (bytes)'),
@@ -73,12 +73,12 @@ return view.extend({
 		/* empty = use the default (the daemon falls back to 16384) */
 		o.validate = function(section_id, value) {
 			if (value === null || value === undefined || value === '')
-				return null;
+				return true;
 			var ol = parseInt(value, 10);
 
 			if (isNaN(ol) || ol < 1024 || ol > 1048576)
 				return _('Output file size limit must be between 1024 and 1048576 bytes');
-			return null;
+			return true;
 		};
 
 		/* log level dropdown */
