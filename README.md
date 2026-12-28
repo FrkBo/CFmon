@@ -321,8 +321,9 @@ Compile-time values at the top of `cfmon.c`:
 - Output files are append-only and deduplicated in memory; restarting
   the daemon resets the in-memory lists, so an IP already in a file
   may be appended once more after a restart.
-- The IPv6 file for a list is only created when the first IPv6 IP is
-  matched.
+- The daemon creates the output directory (if missing) and **both**
+  the IPv4 and IPv6 output file for every configured list right after
+  loading the config; existing files are left untouched.
 - To cover *all* ranges of a CDN rather than observed connections,
   providers publish lists — e.g. Amazon's at
   <https://ip-ranges.amazonaws.com/ip-ranges.json> (filter
