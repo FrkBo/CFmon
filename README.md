@@ -357,7 +357,7 @@ Compile-time values at the top of `cfmon.c`:
 | `MAX_NAME` | `32` | Maximum list name length |
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
 | `DEFAULT_LOG_LIMIT` | `20` | Default detailed per-IP syslog lines per cycle; overridden by `option log_limit` (0-512, 0 disables) |
-| `MAX_OUT_BYTES` | `16384` | Output file size limit; above it the oldest entries are rotated out |
+| `DEFAULT_OUT_LIMIT` | `16384` | Default output file size limit in bytes; overridden by `option out_limit` (1024-1048576) |
 
 ## Notes
 
@@ -373,7 +373,8 @@ Compile-time values at the top of `cfmon.c`:
 - Output files are append-only and deduplicated in memory; restarting
   the daemon resets the in-memory lists, so an IP already in a file
   may be appended once more after a restart.
-- **Rotation:** when an output file exceeds `MAX_OUT_BYTES` (16 KB),
+- **Rotation:** when an output file exceeds `out_limit` bytes (default
+  16 KB, set via `option out_limit` in the config's global section),
   the daemon rewrites it without its first *n* lines, where *n* is the
   number of entries appended to that file during the cycle — so the
   file loses exactly as many of the oldest entries as it gained, and
