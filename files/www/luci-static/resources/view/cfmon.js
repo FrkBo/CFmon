@@ -60,6 +60,26 @@ return view.extend({
 			return null;
 		};
 
+		o = s.option(form.Value, 'out_limit', _('Output file size limit (bytes)'),
+			_('Maximum size of each output file. When exceeded, the '
+			  + 'same number of oldest entries as were appended that '
+			  + 'cycle are dropped (rotation) and the nft sets are '
+			  + 'rebuilt from the file. Accepted values: 1024 to '
+			  + '1048576. Default: 16384 (16 KB).'));
+		o.datatype = 'uinteger';
+		o.default = 16384;
+		o.required = true;
+		/* range check without relying on the range() datatype syntax:
+		 * return an error string to reject the value, null/undefined
+		 * to accept it */
+		o.validate = function(section_id, value) {
+			var ol = parseInt(value, 10);
+
+			if (isNaN(ol) || ol < 1024 || ol > 1048576)
+				return _('Output file size limit must be between 1024 and 1048576 bytes');
+			return null;
+		};
+
 		/* log level dropdown */
 		o = s.option(form.ListValue, 'loglevel', _('Log level'),
 			_('quiet: no syslog output (except errors). '
