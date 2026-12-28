@@ -1,4 +1,4 @@
-# cfmon
+# CDN Flow Monitor (cfmon)
 
 An OpenWrt module that monitors the netfilter connection tracking
 table for **TCP and UDP** connections (IPv4 and IPv6) to configured
