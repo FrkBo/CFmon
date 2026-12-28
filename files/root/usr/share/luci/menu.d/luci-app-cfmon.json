@@ -7,11 +7,7 @@
 			"path": "cfmon"
 		},
 		"depends": {
-			"uci-access": {
-				"cfmon": {
-					"read": [ "cfmon" ]
-				}
-			}
+			"acl": [ "luci-app-cfmon" ]
 		}
 	}
 }
