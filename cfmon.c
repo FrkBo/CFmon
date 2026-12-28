@@ -64,6 +64,11 @@
 #define MAX_NAME         32             /* list name length          */
 #define FAIL_LOG_EVERY   30             /* log every Nth consecutive
                                          * reverse-lookup failure    */
+#define MAX_LOG_IPS      20             /* detailed per-IP syslog
+                                         * lines per cycle; the rest
+                                         * are summarized in one
+                                         * line (no syslog flood on
+                                         * the startup burst)        */
 
 #define NFT_TABLE        "inet fw4"
 
@@ -567,8 +572,11 @@ static void ensure_out_files(void)
     }
 }
 
-/* Append a single IP to its list's per-family output file. */
-static void append_ip(const char *name, const char *ip, const char *ptr)
+/* Append a single IP to its list's per-family output file.
+ * `log` controls whether the detailed syslog line is emitted; the
+ * caller rate-limits it so a startup burst cannot flood syslog. */
+static void append_ip(const char *name, const char *ip, const char *ptr,
+                      int log)
 {
     char path[512];
     int v6 = strchr(ip, ':') != NULL;
@@ -582,8 +590,9 @@ static void append_ip(const char *name, const char *ip, const char *ptr)
     }
     fprintf(f, "%s\n", ip);
     fclose(f);
-    CF_LOG(LOG_BASIC, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
-           ip, ptr, name, path);
+    if (log)
+        CF_LOG(LOG_BASIC, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
+               ip, ptr, name, path);
 }
 
 /* Read a per-family output file into ips[]; returns the number of
@@ -762,6 +771,7 @@ int main(int argc, char *argv[])
 
         if (scan_conntrack(ips, &n_ips) == 0) {
             int n_appended = 0;
+            int n_logged = 0;
 
             for (i = 0; i < n_ips; i++) {
                 const char *ptr;
@@ -785,12 +795,21 @@ int main(int argc, char *argv[])
                     if (ip_in_list(ips[i], written[l], n_written[l]))
                         continue;
 
-                    append_ip(lists[l].name, ips[i], ptr);
+                    append_ip(lists[l].name, ips[i], ptr,
+                              n_logged < MAX_LOG_IPS);
+                    if (n_logged < MAX_LOG_IPS)
+                        n_logged++;
                     strncpy(written[l][n_written[l]++], ips[i],
                             INET6_ADDRSTRLEN - 1);
                     n_appended++;
                 }
             }
+
+            if (n_appended > n_logged)
+                CF_LOG(LOG_BASIC, LOG_INFO,
+                       "%d further connection(s) identified but not "
+                       "logged (limit %d per cycle)",
+                       n_appended - n_logged, MAX_LOG_IPS);
 
             if (n_appended > 0)
                 update_nft_sets();
