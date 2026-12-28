@@ -389,6 +389,7 @@ Compile-time values at the top of `cfmon.c`:
   providers publish lists — e.g. Amazon's at
   <https://ip-ranges.amazonaws.com/ip-ranges.json> (filter
   `service == "CLOUDFRONT"`).
+- QWEN4 35B A3B has been used during development.
 
 ## Uninstall
 
