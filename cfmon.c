@@ -202,6 +202,7 @@ static int load_config(void)
 
     n_lists = 0;
     check_interval = CHECK_INTERVAL;
+    loglevel = LOG_BASIC;
 
     if (!f) {
         syslog(LOG_ERR, "cannot open config %s: %s", CONFIG_FILE,
@@ -245,6 +246,26 @@ static int load_config(void)
             while (*key == ' ' || *key == '\t')
                 key++;
             unquote(val);
+
+            if (in_global && strcmp(key, "loglevel") == 0) {
+                int ll = -1;
+
+                if (strcmp(val, "quiet") == 0 || strcmp(val, "0") == 0)
+                    ll = LOG_QUIET;
+                else if (strcmp(val, "basic") == 0 || strcmp(val, "1") == 0)
+                    ll = LOG_BASIC;
+                else if (strcmp(val, "full") == 0 || strcmp(val, "2") == 0)
+                    ll = LOG_FULL;
+
+                if (ll < 0) {
+                    syslog(LOG_WARNING, "invalid loglevel '%s' "
+                           "(use quiet, basic or full), using %d",
+                           val, loglevel);
+                } else {
+                    loglevel = ll;
+                }
+                continue;
+            }
 
             if (in_global && strcmp(key, "interval") == 0) {
                 long iv = strtol(val, NULL, 10);
@@ -304,9 +325,9 @@ static int load_config(void)
         syslog(LOG_WARNING, "config %s defines no lists", CONFIG_FILE);
     } else {
         int i;
-        syslog(LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
+        CF_LOG(LOG_BASIC, LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
         for (i = 0; i < n; i++)
-            syslog(LOG_INFO, "  list '%s': %d domain(s)",
+            CF_LOG(LOG_FULL, LOG_INFO, "  list '%s': %d domain(s)",
                    lists[i].name, lists[i].n_domains);
     }
     return n;
@@ -473,7 +494,8 @@ static void append_ip(const char *name, const char *ip, const char *ptr)
     }
     fprintf(f, "%s\n", ip);
     fclose(f);
-    syslog(LOG_INFO, "list '%s': appended %s (%s) to %s", name, ip, ptr, path);
+    CF_LOG(LOG_FULL, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
+           ip, ptr, name, path);
 }
 
 /* Read a per-family output file into ips[]; returns the number of
@@ -566,7 +588,7 @@ static int update_nft_sets(void)
         add_elements(script, sizeof(script), &off, setname, v6, n_v6);
     }
 
-    syslog(LOG_INFO, "updating nft sets for %d list(s) atomically", n_lists);
+    CF_LOG(LOG_FULL, LOG_INFO, "updating nft sets for %d list(s) atomically", n_lists);
 
     p = popen("nft -f -", "w");
     if (!p) {
@@ -603,7 +625,9 @@ int main(int argc, char *argv[])
             /* always foreground; procd supervises the process */
             break;
         case 'v':
-            verbose = 1;
+            /* kept for compatibility; the config's loglevel option
+             * now governs routine output */
+            loglevel = LOG_FULL;
             break;
         case 'h':
             printf("usage: %s [-f] [-v]\n"
@@ -618,11 +642,10 @@ int main(int argc, char *argv[])
     }
 
     openlog("cfmon", LOG_PID | LOG_NDELAY, LOG_DAEMON);
-    syslog(LOG_INFO, "cfmon starting (pid %d)%s", (int)getpid(),
-           verbose ? " [verbose]" : "");
+    syslog(LOG_INFO, "cfmon starting (pid %d)", (int)getpid());
     syslog(LOG_INFO, "config: %s, output: %s/<list>_{ipv4,ipv6}.txt "
-           "(interval from config, default %ds)",
-           CONFIG_FILE, OUT_DIR, CHECK_INTERVAL);
+           "(interval and loglevel from config)",
+           CONFIG_FILE, OUT_DIR);
 
     signal(SIGTERM, on_signal);
     signal(SIGINT,  on_signal);
@@ -635,7 +658,7 @@ int main(int argc, char *argv[])
          * SIGHUP (procd reload trigger from LuCI "Save & Apply") */
         if (reload_requested) {
             reload_requested = 0;
-            syslog(LOG_INFO, "reload requested, re-reading config");
+            CF_LOG(LOG_BASIC, LOG_INFO, "reload requested, re-reading config");
         }
 
         if (load_config() == 0) {
@@ -646,9 +669,6 @@ int main(int argc, char *argv[])
 
         if (scan_conntrack(ips, &n_ips) == 0) {
             int n_appended = 0;
-
-            syslog(CYCLE_LOG(LOG_DEBUG), "%d unique IP(s) in conntrack, %d cached",
-                   n_ips, n_cache);
 
             for (i = 0; i < n_ips; i++) {
                 const char *ptr = lookup_ptr(ips[i]);
@@ -674,6 +694,12 @@ int main(int argc, char *argv[])
 
             if (n_appended > 0)
                 update_nft_sets();
+
+            /* basic level: one line per cycle proving the daemon runs */
+            CF_LOG(LOG_BASIC, LOG_INFO,
+                   "cycle: %d unique IP(s) in conntrack, "
+                   "%d new identified connection(s)",
+                   n_ips, n_appended);
         }
 
         for (s = 0; s < check_interval && running; s++)
