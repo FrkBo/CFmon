@@ -18,10 +18,13 @@ return view.extend({
 			  + '/etc/luci-uploads and its own nft set pair (fw4). '
 			  + 'Changes take effect immediately (the daemon reloads on save).'));
 
-		/* Global settings: check interval and log limit */
+		/* Global settings: named section 'globals' (config globals
+		 * 'globals'). Do NOT set s.anonymous here: NamedSection binds
+		 * by section-id, and anonymous=true would make the form look
+		 * for an anonymous section instead, rendering every option
+		 * null even though the config has values. */
 		s = m.section(form.NamedSection, 'globals', 'globals',
 			_('Global settings'));
-		s.anonymous = true;
 
 		o = s.option(form.Value, 'interval', _('Check interval (seconds)'),
 			_('Seconds between connection tracking scans. '
