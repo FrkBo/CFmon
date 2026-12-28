@@ -210,12 +210,14 @@ static int load_config(void)
             continue;
         *eq = '\0';
 
-        /* section headers: "config list" / "config globals" */
+        /* section headers: "config list" / "config globals" (the
+         * OpenWrt convention) or "config global" */
         if (strncmp(p, "config", 6) == 0) {
             char *sect = eq + 1;
             while (*sect == ' ' || *sect == '\t')
                 sect++;
-            in_global = (strcmp(sect, "global") == 0);
+            in_global = (strcmp(sect, "global") == 0 ||
+                         strcmp(sect, "globals") == 0);
             if (!in_global && strncmp(sect, "list", 4) != 0)
                 cur = NULL;
             continue;
