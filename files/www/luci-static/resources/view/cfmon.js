@@ -18,7 +18,7 @@ return view.extend({
 			  + '/etc/luci-uploads and its own nft set pair (fw4). '
 			  + 'Changes take effect immediately (the daemon reloads on save).'));
 
-		/* Global settings: check interval */
+		/* Global settings: check interval and log limit */
 		s = m.section(form.NamedSection, 'globals', 'globals',
 			_('Global settings'));
 		s.anonymous = true;
@@ -40,12 +40,34 @@ return view.extend({
 			return null;
 		};
 
+		o = s.option(form.Value, 'log_limit', _('Log limit (lines per cycle)'),
+			_('Maximum detailed per-IP syslog lines per cycle. '
+			  + 'Further identifications in the same cycle are '
+			  + 'counted and reported in a single summary line. '
+			  + 'Accepted values: 0 to 512 (0 disables the detailed '
+			  + 'lines entirely). Default: 20.'));
+		o.datatype = 'uinteger';
+		o.default = 20;
+		o.required = true;
+		/* range check without relying on the range() datatype syntax:
+		 * return an error string to reject the value, null/undefined
+		 * to accept it */
+		o.validate = function(section_id, value) {
+			var ll = parseInt(value, 10);
+
+			if (isNaN(ll) || ll < 0 || ll > 512)
+				return _('Log limit must be between 0 and 512');
+			return null;
+		};
+
 		/* log level dropdown */
 		o = s.option(form.ListValue, 'loglevel', _('Log level'),
 			_('quiet: no syslog output (except errors). '
 			  + 'basic: one line per interval with the number of new '
-			  + 'identified connections. '
-			  + 'full: basic, plus every blocked IP address.'));
+			  + 'identified connections, plus one line per newly '
+			  + 'identified connection naming the IP address and its '
+			  + 'domain (rate-limited by the log limit above). '
+			  + 'full: basic, plus nft set updates.'));
 		o.value('quiet', _('quiet (no logging)'));
 		o.value('basic', _('basic (per-interval summary)'));
 		o.value('full', _('full (per-IP details)'));
