@@ -25,6 +25,12 @@
 #                     single summary line; 0 logs no detailed lines at
 #                     all. Keeps a startup burst from flooding syslog.
 #
+#   option out_limit   output file size limit in bytes (1024-1048576,
+#                     default 16384). When a file exceeds it, the same
+#                     number of oldest entries as were appended that
+#                     cycle are dropped (rotation) and the nft sets
+#                     are rebuilt from the file.
+#
 # Each `config list` section defines one named list. The name is used
 # for:
 #   - the output files  /etc/luci-uploads/<name>_ipv4.txt
