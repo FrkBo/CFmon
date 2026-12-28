@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cfmon
 PKG_VERSION:=1.0
-PKG_RELEASE:=3
+PKG_RELEASE:=4
 
 PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@gmail.com>
 PKG_LICENSE:=MIT
@@ -42,13 +42,31 @@ define Build/Compile
 		$(PKG_BUILD_DIR)/cfmon.c
 endef
 
-# The build system copies $(PKG_BUILD_DIR)/files into the package
-# (files/etc/... -> /etc/..., files/www/... -> /www/..., and
-# files/root/... -> /...), which Build/Prepare above stages; so only
-# the compiled binary needs an explicit install step here.
+# Install the compiled binary and the files/ tree explicitly. Copying
+# files/ into PKG_BUILD_DIR in Build/Prepare is not enough on every
+# build system version, so stage everything here:
+#   files/etc/config/cfmon            -> /etc/config/cfmon
+#   files/etc/init.d/cfmon            -> /etc/init.d/cfmon (executable)
+#   files/www/.../view/cfmon.js       -> /www/.../view/cfmon.js
+#   files/root/usr/share/...          -> /usr/share/... (menu.d, acl.d)
 define Package/cfmon/install
 	$(INSTALL_DIR) $(1)/usr/bin
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/cfmon $(1)/usr/bin/cfmon
+	$(INSTALL_DIR) $(1)/etc/config
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/files/etc/config/cfmon \
+		$(1)/etc/config/cfmon
+	$(INSTALL_DIR) $(1)/etc/init.d
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/files/etc/init.d/cfmon \
+		$(1)/etc/init.d/cfmon
+	$(INSTALL_DIR) $(1)/www/luci-static/resources/view
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/files/www/luci-static/resources/view/cfmon.js \
+		$(1)/www/luci-static/resources/view/cfmon.js
+	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/files/root/usr/share/luci/menu.d/luci-app-cfmon.json \
+		$(1)/usr/share/luci/menu.d/luci-app-cfmon.json
+	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
+	$(INSTALL_DATA) $(PKG_BUILD_DIR)/files/root/usr/share/rpcd/acl.d/luci-app-cfmon.json \
+		$(1)/usr/share/rpcd/acl.d/luci-app-cfmon.json
 endef
 
 define Package/cfmon/postinst
