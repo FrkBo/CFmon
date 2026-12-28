@@ -122,6 +122,18 @@ the two are fully interchangeable.
   survive `service firewall restart` without manual re-creation.
 - The daemon stays in the foreground; procd supervises it.
 
+Addresses that can never belong to a public CDN are **skipped before
+the reverse lookup**: `0.0.0.0/8`, `10.0.0.0/8`, `127.0.0.0/8`,
+`169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`
+(CGNAT), `224.0.0.0/4` (multicast, including the reserved
+`240.0.0.0/4`), `255.255.255.255`, the RFC 5737 documentation prefixes
+`192.0.2.0/24`, `198.51.100.0/24` and `203.0.113.0/24`, and the IPv6
+special-use ranges `::`, `::1`, `fe80::/10`, `fc00::/7`,
+`::ffff:0:0/96` (IPv4-mapped) and `64:ff9b::/96` (RFC 6052). This
+avoids pointless PTR queries for LAN, CGNAT and other non-internet
+traffic and keeps the lookup cache free for addresses that can
+actually match a CDN.
+
 ## Requirements
 
 - OpenWrt with netfilter connection tracking exposed at
