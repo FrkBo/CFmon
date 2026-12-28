@@ -360,10 +360,15 @@ static int nonroutable_ip(const char *ip)
     }
     if (inet_pton(AF_INET6, ip, &a6) == 1) {
         const unsigned char *b = a6.s6_addr;
+        int i, allzero = 1;
+
+        for (i = 0; i < 15; i++)
+            if (b[i] != 0)
+                allzero = 0;
 
         return (b[0] == 0xfe && (b[1] & 0xc0) == 0x80) || /* fe80::/10 */
                (b[0] & 0xfe) == 0xfc ||                     /* fc00::/7 */
-               (b[0] == 0 && b[15] == 1);                   /* ::1 */
+               (allzero && b[15] == 1);                     /* ::1 */
     }
     return 0;
 }
