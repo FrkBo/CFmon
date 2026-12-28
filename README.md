@@ -39,11 +39,13 @@ config list
 
 **`option interval`** is the number of seconds between conntrack
 scans. Accepted values are **10 to 10000** (default 60); the daemon
-clamps out-of-range values and logs a warning. It is editable both
-in LuCI (Network → CFmon → Global settings) and via the CLI:
+rejects values outside this range and keeps the previous one, logging
+a warning. It is editable both in LuCI (Network → CFmon → Global
+settings) and via the CLI:
 
 ```sh
-uci set cfmon.@globals[0].interval='120'
+# set the check interval to 60 seconds (valid: 10-10000)
+uci set cfmon.@globals[0].interval=60
 uci commit cfmon
 ```
 
