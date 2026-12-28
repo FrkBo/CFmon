@@ -8,6 +8,13 @@
 #                     default 60). Also editable in LuCI under
 #                     Network -> CFmon.
 #
+#   option loglevel   syslog verbosity (default 'basic'):
+#                     'quiet' - no syslog output (except errors)
+#                     'basic' - one line per interval showing the
+#                               number of new identified connections
+#                     'full'  - basic, plus every blocked IP address
+#                     Numeric 0/1/2 are accepted as aliases.
+#
 # Each `config list` section defines one named list. The name is used
 # for:
 #   - the output files  /etc/luci-uploads/<name>_ipv4.txt
@@ -33,6 +40,7 @@
 
 config globals 'globals'
 	option interval '60'
+	option loglevel 'basic'
 
 config list
 	option name 'cfmonlist1'
