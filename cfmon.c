@@ -74,6 +74,11 @@
                                          * global section. */
 #define MIN_LOG_LIMIT    0              /* 0 = log no detailed lines */
 #define MAX_LOG_LIMIT    512            /* = MAX_IPS per cycle       */
+#define MAX_OUT_BYTES    16384          /* output file size limit; when
+                                         * exceeded, the same number of
+                                         * oldest entries as were
+                                         * appended this cycle are
+                                         * dropped (rotation)         */
 
 #define NFT_TABLE        "inet fw4"
 
@@ -598,9 +603,10 @@ static void ensure_out_files(void)
 
 /* Append a single IP to its list's per-family output file.
  * `log` controls whether the detailed syslog line is emitted; the
- * caller rate-limits it so a startup burst cannot flood syslog. */
-static void append_ip(const char *name, const char *ip, const char *ptr,
-                      int log)
+ * caller rate-limits it so a startup burst cannot flood syslog.
+ * Returns 1 if the IP was written, 0 on failure. */
+static int append_ip(const char *name, const char *ip, const char *ptr,
+                     int log)
 {
     char path[512];
     int v6 = strchr(ip, ':') != NULL;
@@ -610,13 +616,67 @@ static void append_ip(const char *name, const char *ip, const char *ptr,
     f = fopen(path, "a");
     if (!f) {
         syslog(LOG_ERR, "cannot open %s: %s", path, strerror(errno));
-        return;
+        return 0;
     }
     fprintf(f, "%s\n", ip);
     fclose(f);
     if (log)
         CF_LOG(LOG_BASIC, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
                ip, ptr, name, path);
+    return 1;
+}
+
+/* Rotate an output file: drop its first `n_drop` lines. Used when a
+ * file exceeds MAX_OUT_BYTES, so the same number of oldest entries as
+ * were appended this cycle are removed and the file stays near the
+ * limit. Returns 0 on success. */
+static int rotate_out_file(const char *path, int n_drop)
+{
+    char tmp[520];
+    FILE *in, *out;
+    char line[256];
+    int dropped = 0;
+
+    snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    in = fopen(path, "r");
+    if (!in) {
+        syslog(LOG_ERR, "cannot rotate %s: %s", path, strerror(errno));
+        return -1;
+    }
+    out = fopen(tmp, "w");
+    if (!out) {
+        syslog(LOG_ERR, "cannot rotate %s: %s", tmp, strerror(errno));
+        fclose(in);
+        return -1;
+    }
+    while (fgets(line, sizeof(line), in)) {
+        if (dropped < n_drop) {
+            dropped++;
+            continue;
+        }
+        if (fputs(line, out) == EOF) {
+            syslog(LOG_ERR, "cannot rotate %s: %s", tmp, strerror(errno));
+            fclose(in);
+            fclose(out);
+            remove(tmp);
+            return -1;
+        }
+    }
+    fclose(in);
+    if (fclose(out) == EOF) {
+        syslog(LOG_ERR, "cannot rotate %s: %s", tmp, strerror(errno));
+        remove(tmp);
+        return -1;
+    }
+    if (rename(tmp, path) != 0) {
+        syslog(LOG_ERR, "cannot rotate %s: %s", path, strerror(errno));
+        remove(tmp);
+        return -1;
+    }
+    CF_LOG(LOG_BASIC, LOG_INFO,
+           "rotated %s: dropped %d oldest entr%s (limit %d bytes)",
+           path, dropped, dropped == 1 ? "y" : "ies", MAX_OUT_BYTES);
+    return 0;
 }
 
 /* Read a per-family output file into ips[]; returns the number of
@@ -796,6 +856,14 @@ int main(int argc, char *argv[])
         if (scan_conntrack(ips, &n_ips) == 0) {
             int n_appended = 0;
             int n_logged = 0;
+            int n_rotated[MAX_LISTS][2]; /* entries appended per list
+                                          * and family, this cycle */
+            long fsize;
+            FILE *fs;
+            char rpath[512];
+            int li, fam;
+
+            memset(n_rotated, 0, sizeof(n_rotated));
 
             for (i = 0; i < n_ips; i++) {
                 const char *ptr;
@@ -819,8 +887,11 @@ int main(int argc, char *argv[])
                     if (ip_in_list(ips[i], written[l], n_written[l]))
                         continue;
 
-                    append_ip(lists[l].name, ips[i], ptr,
-                              n_logged < log_limit);
+                    if (append_ip(lists[l].name, ips[i], ptr,
+                                  n_logged < log_limit)) {
+                        fam = strchr(ips[i], ':') != NULL;
+                        n_rotated[l][fam]++;
+                    }
                     if (n_logged < log_limit)
                         n_logged++;
                     strncpy(written[l][n_written[l]++], ips[i],
@@ -834,6 +905,26 @@ int main(int argc, char *argv[])
                        "%d further connection(s) identified but not "
                        "logged (limit %d per cycle)",
                        n_appended - n_logged, log_limit);
+
+            /* rotate files that grew past the limit: drop as many of
+             * the oldest entries as were appended this cycle */
+            for (li = 0; li < n_lists; li++) {
+                for (fam = 0; fam < 2; fam++) {
+                    if (n_rotated[li][fam] <= 0)
+                        continue;
+                    out_path(rpath, sizeof(rpath), lists[li].name, fam);
+                    fs = fopen(rpath, "r");
+                    if (!fs)
+                        continue;
+                    fseek(fs, 0, SEEK_END);
+                    fsize = ftell(fs);
+                    fclose(fs);
+                    if (fsize > MAX_OUT_BYTES) {
+                        if (rotate_out_file(rpath, n_rotated[li][fam]) == 0)
+                            n_rotated[li][fam] = 0;
+                    }
+                }
+            }
 
             if (n_appended > 0)
                 update_nft_sets();
