@@ -11,8 +11,12 @@
 #   option loglevel   syslog verbosity (default 'basic'):
 #                     'quiet' - no syslog output (except errors)
 #                     'basic' - one line per interval showing the
-#                               number of new identified connections
-#                     'full'  - basic, plus every blocked IP address
+#                               number of new identified connections,
+#                               plus one line per newly identified
+#                               connection naming the IP address and
+#                               its domain (PTR record)
+#                     'full'  - basic, plus nft set updates and the
+#                               output file each IP was written to
 #                     Numeric 0/1/2 are accepted as aliases.
 #
 # Each `config list` section defines one named list. The name is used
