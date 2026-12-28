@@ -197,6 +197,50 @@ logread -f
 and sample config onto the device by hand — fine for experimentation,
 but the `.apk` package is the supported way to install and upgrade.
 
+### Cross-compiling (avoid the glibc loader)
+
+A binary built with a **glibc** cross-compiler (e.g.
+`aarch64-linux-gnu-gcc`) fails on OpenWrt with a misleading
+`-ash: ./cfmon: not found` even though the file exists: the kernel
+cannot find the dynamic loader it was linked against. OpenWrt uses
+**musl**, whose loader is `/lib/ld-musl-<arch>.so.1`, not glibc's
+`/lib/ld-linux-<arch>.so.1`. Check what a binary expects with:
+
+```sh
+readelf -l cfmon | grep interpreter
+# OpenWrt-correct:  [Requesting program interpreter: /lib/ld-musl-aarch64.so.1]
+# Wrong:            [Requesting program interpreter: /lib/ld-linux-aarch64.so.1]
+```
+
+The supported fix is to build with the **OpenWrt SDK** for your
+release and architecture (its toolchain targets musl), which is what
+the package `Makefile` above is for:
+
+```sh
+# 1. download the SDK matching your router, e.g. for 24.10 aarch64:
+#    openwrt-sdk-24.10.x-aarch64_cortex-a53_gcc-13.x_musl_l.64.tar.zst
+tar xjf openwrt-sdk-*.tar.zst && cd openwrt-sdk-*
+
+# 2. drop this repo in as the package source
+mkdir -p package/cfmon
+cp -r /path/to/cfmon/{Makefile,cfmon.c,files} package/cfmon/
+
+# 3. build
+make package/cfmon/compile V=s
+# -> bin/packages/aarch64_cortex-a53/base/cfmon_1.0-3_aarch64_cortex-a53.apk
+```
+
+The SDK binary is dynamically linked against the router's own musl —
+no static inclusion needed. Alternatively, compile directly **on the
+router** (`apk add gcc make`, then `gcc -O2 -Wall -o cfmon cfmon.c`);
+cfmon has no external library dependencies, so this is painless and
+guarantees a matching interpreter.
+
+Retargeting a glibc toolchain at musl by hand (`--sysroot` plus
+`-Wl,--dynamic-linker=/lib/ld-musl-aarch64.so.1`) can work but is
+fragile — the loader path varies per architecture and the musl
+`libc.so` must match — which is exactly why the SDK route exists.
+
 ## Command-line options
 
 ```
