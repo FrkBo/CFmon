@@ -147,6 +147,23 @@ return view.extend({
 			return null;
 		};
 
+		/* uci validation only runs on Save & Apply; also block the
+		 * apply outright when any list has an empty name, so an
+		 * untouched row added via Add cannot reach the config */
+		s.handleApply = function(section_id, e) {
+			var sections = uci.sections('cfmon', 'list'), i, name;
+
+			for (i = 0; i < sections.length; i++) {
+				name = (sections[i].name || '').trim();
+				if (!name) {
+					ui.addError('cfmon',
+						_('Every list needs a name - fill in the empty List name field before saving'));
+					return false;
+				}
+			}
+			return true;
+		};
+
 		/* Domains per list: DynamicList gives add/remove row buttons */
 		o = s.option(form.DynamicList, 'domain', _('Domains'),
 			_('One domain per row. An IP matches when its reverse DNS '
