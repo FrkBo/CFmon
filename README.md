@@ -110,7 +110,13 @@ the two are fully interchangeable.
   each IP is looked up at most once; cached PTRs are re-evaluated
   against the current config, so config edits apply to cached IPs too.
 - Newly matched IPs are appended to that list's per-family output
-  file, one IP per line, deduplicated. Each file holds a single
+  file, one entry per line, deduplicated. With the **subnet filter**
+  (default on, `option subnet_filter`) the written entry is the IP's
+  subnet instead of the host: the first 24 bits for IPv4
+  (`13.249.160.15` → `13.249.160.0`) and the first 64 bits for IPv6
+  (host part zeroed) — so whole CDN subnets are blocked, and sibling
+  hosts in an already-blocked subnet are not appended again. Disable
+  it to write individual IPs. Each file holds a single
   address family, so it can be fed to `ipset restore` or firewall
   includes without family sniffing.
 - Whenever any output file changed, the daemon **flushes and
@@ -358,6 +364,7 @@ Compile-time values at the top of `cfmon.c`:
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
 | `DEFAULT_LOG_LIMIT` | `20` | Default detailed per-IP syslog lines per cycle; overridden by `option log_limit` (0-512, 0 disables) |
 | `DEFAULT_OUT_LIMIT` | `16384` | Default output file size limit in bytes; overridden by `option out_limit` (1024-1048576) |
+| subnet filter | on | `option subnet_filter` (0/1, true/false, yes/no, on/off): write /24 (IPv4) and /64 (IPv6) subnets to the output files and nft sets instead of individual IPs |
 
 ## Notes
 
@@ -373,6 +380,14 @@ Compile-time values at the top of `cfmon.c`:
 - Output files are append-only and deduplicated in memory; restarting
   the daemon resets the in-memory lists, so an IP already in a file
   may be appended once more after a restart.
+- **Subnet filter** (default on): the output files and nft sets hold
+  /24 (IPv4) and /64 (IPv6) subnets rather than single hosts, which
+  both widens coverage of dynamic CDN ranges and shrinks the files.
+  The in-memory dedupe tracks subnets, so hosts in an already-blocked
+  subnet are skipped. Toggling the option does **not** rewrite
+  existing files or sets — prune them (and let the next update
+  rebuild the sets) if you switch modes and want the old entries
+  gone.
 - **Rotation:** when an output file exceeds `out_limit` bytes (default
   16 KB, set via `option out_limit` in the config's global section),
   the daemon rewrites it without its first *n* lines, where *n* is the
