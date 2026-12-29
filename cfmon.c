@@ -675,8 +675,9 @@ static void ensure_out_files(void)
 }
 
 /* Append a single entry to its list's per-family output file. With
- * subnet_filter enabled, `ip` is collapsed to its /24 (IPv4) or /64
- * (IPv6) subnet first; `log` controls whether the detailed syslog
+ * subnet_filter enabled, `ip` is annotated with its /24 (IPv4) or
+ * /64 (IPv6) subnet prefix first; `log` controls whether the detailed
+ * syslog
  * line is emitted (the caller rate-limits it so a startup burst
  * cannot flood syslog). Returns 1 if the entry was written, 0 on
  * failure. */
@@ -684,7 +685,7 @@ static int append_ip(const char *name, const char *ip, const char *ptr,
                      int log)
 {
     char path[512];
-    char entry[INET6_ADDRSTRLEN];
+    char entry[INET6_ADDRSTRLEN + 8]; /* room for the /24 or /64 suffix */
     const char *w = ip;
     int v6 = strchr(ip, ':') != NULL;
     FILE *f;
@@ -767,7 +768,7 @@ static int rotate_out_file(const char *path, int n_drop)
 
 /* Read a per-family output file into ips[]; returns the number of
  * IPs read (0 if the file does not exist yet). */
-static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN],
+static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN + 8],
                         int max)
 {
     FILE *f = fopen(path, "r");
@@ -784,8 +785,8 @@ static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN],
             *nl = '\0';
         if (line[0] == '\0')
             continue;
-        strncpy(ips[n++], line, INET6_ADDRSTRLEN - 1);
-        ips[n - 1][INET6_ADDRSTRLEN - 1] = '\0';
+        strncpy(ips[n++], line, INET6_ADDRSTRLEN + 8 - 1);
+        ips[n - 1][INET6_ADDRSTRLEN + 8 - 1] = '\0';
     }
     fclose(f);
     return n;
@@ -815,8 +816,8 @@ static void add_elements(char *script, size_t cap, size_t *off,
  * transaction, so the sets are never observed empty. */
 static int update_nft_sets(void)
 {
-    static char v4[MAX_IPS][INET6_ADDRSTRLEN];
-    static char v6[MAX_IPS][INET6_ADDRSTRLEN];
+    static char v4[MAX_IPS][INET6_ADDRSTRLEN + 8];
+    static char v6[MAX_IPS][INET6_ADDRSTRLEN + 8];
     static char script[65536];
     size_t off = 0;
     char setname[64], path[512];
@@ -881,8 +882,8 @@ static int update_nft_sets(void)
 int main(int argc, char *argv[])
 {
     /* static so the daemon doesn't stack-allocate several MB */
-    static char ips[MAX_IPS][INET6_ADDRSTRLEN];  /* unique conntrack IPs */
-    static char written[MAX_LISTS][MAX_IPS][INET6_ADDRSTRLEN]; /* per list */
+    static char ips[MAX_IPS][INET6_ADDRSTRLEN + 8];  /* unique conntrack IPs */
+    static char written[MAX_LISTS][MAX_IPS][INET6_ADDRSTRLEN + 8]; /* per list */
     static int  n_written[MAX_LISTS];
     int s, c;
 
@@ -953,7 +954,7 @@ int main(int argc, char *argv[])
 
             for (i = 0; i < n_ips; i++) {
                 const char *ptr;
-                char entry[INET6_ADDRSTRLEN];
+                char entry[INET6_ADDRSTRLEN + 8];
                 const char *w = ips[i];
 
                 /* skip private/loopback/link-local/ULA addresses:
@@ -989,7 +990,7 @@ int main(int argc, char *argv[])
                     if (n_logged < log_limit)
                         n_logged++;
                     strncpy(written[l][n_written[l]++], w,
-                            INET6_ADDRSTRLEN - 1);
+                            INET6_ADDRSTRLEN + 8 - 1);
                     n_appended++;
                 }
             }
