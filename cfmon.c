@@ -486,7 +486,6 @@ static int load_config(void)
     if (n == 0) {
         syslog(LOG_WARNING, "config %s defines no usable lists", CONFIG_FILE);
     } else {
-        int i;
         CF_LOG(LOG_BASIC, LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
         for (i = 0; i < n; i++)
             CF_LOG(LOG_FULL, LOG_INFO, "  list '%s': %d domain(s)",
