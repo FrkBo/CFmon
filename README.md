@@ -112,11 +112,12 @@ the two are fully interchangeable.
   against the current config, so config edits apply to cached IPs too.
 - Newly matched IPs are appended to that list's per-family output
   file, one entry per line, deduplicated. With the **subnet filter**
-  (default on, `option subnet_filter`) the written entry is the IP's
-  subnet instead of the host: the first 24 bits for IPv4
-  (`13.249.160.15` → `13.249.160.0`) and the first 64 bits for IPv6
-  (host part zeroed) — so whole CDN subnets are blocked, and sibling
-  hosts in an already-blocked subnet are not appended again. Disable
+  (default on, `option subnet_filter`) the written entry is the IP
+  annotated with its CIDR subnet prefix instead of the bare host:
+  `13.249.160.15` → `13.249.160.15/24` for IPv4, and the matching
+  address with a `/64` suffix for IPv6 — so whole CDN subnets are
+  covered, and sibling hosts in an already-blocked subnet are not
+  appended again. Disable
   it to write individual IPs. Each file holds a single
   address family, so it can be fed to `ipset restore` or firewall
   includes without family sniffing.
@@ -365,7 +366,7 @@ Compile-time values at the top of `cfmon.c`:
 | `FAIL_LOG_EVERY` | `30` | Log every Nth consecutive lookup failure |
 | `DEFAULT_LOG_LIMIT` | `20` | Default detailed per-IP syslog lines per cycle; overridden by `option log_limit` (0-512, 0 disables) |
 | `DEFAULT_OUT_LIMIT` | `16384` | Default output file size limit in bytes; overridden by `option out_limit` (1024-1048576) |
-| subnet filter | on | `option subnet_filter` (0/1, true/false, yes/no, on/off): write /24 (IPv4) and /64 (IPv6) subnets to the output files and nft sets instead of individual IPs |
+| subnet filter | on | `option subnet_filter` (0/1, true/false, yes/no, on/off): write CIDR entries with /24 (IPv4) or /64 (IPv6) suffix, e.g. `142.250.27.43/24`, to the output files and nft sets instead of individual IPs |
 
 ## Notes
 
@@ -382,8 +383,10 @@ Compile-time values at the top of `cfmon.c`:
   the daemon resets the in-memory lists, so an IP already in a file
   may be appended once more after a restart.
 - **Subnet filter** (default on): the output files and nft sets hold
-  /24 (IPv4) and /64 (IPv6) subnets rather than single hosts, which
-  both widens coverage of dynamic CDN ranges and shrinks the files.
+  CIDR entries — the matched address with its /24 (IPv4) or /64
+  (IPv6) prefix, e.g. `142.250.27.43/24` — rather than bare hosts,
+  which both widens coverage of dynamic CDN ranges and shrinks the
+  files.
   The in-memory dedupe tracks subnets, so hosts in an already-blocked
   subnet are skipped. Toggling the option does **not** rewrite
   existing files or sets — prune them (and let the next update
