@@ -141,6 +141,37 @@ static int log_limit = DEFAULT_LOG_LIMIT;
  * rotated out. */
 static long out_limit = DEFAULT_OUT_LIMIT;
 
+/* Subnet filter, read from 'option subnet_filter' in the config's
+ * global section (default on): when set, IPs written to the output
+ * files are collapsed to their subnet - /24 for IPv4, /64 for IPv6 -
+ * so whole CDN subnets are blocked instead of single hosts. */
+static int subnet_filter = 1;
+
+/* Collapse an address to its subnet: first 24 bits for IPv4, first
+ * 64 bits for IPv6 (host part zeroed). Writes the result to `out`.
+ * Returns 0 on success. */
+static int to_subnet(const char *ip, char *out, size_t outlen)
+{
+    struct in_addr a4;
+    struct in6_addr a6;
+
+    if (inet_pton(AF_INET, ip, &a4) == 1) {
+        unsigned char *b = (unsigned char *)&a4;
+
+        b[3] = 0;
+        if (inet_ntop(AF_INET, &a4, out, outlen) == NULL)
+            return -1;
+        return 0;
+    }
+    if (inet_pton(AF_INET6, ip, &a6) == 1) {
+        memset(a6.s6_addr + 8, 0, 8);
+        if (inet_ntop(AF_INET6, &a6, out, outlen) == NULL)
+            return -1;
+        return 0;
+    }
+    return -1;
+}
+
 /* Reverse-lookup cache: one entry per IP ever seen. */
 struct cache_entry {
     char ip[INET6_ADDRSTRLEN];
@@ -243,6 +274,7 @@ static int load_config(void)
     loglevel = LOG_BASIC;
     log_limit = DEFAULT_LOG_LIMIT;
     out_limit = DEFAULT_OUT_LIMIT;
+    subnet_filter = 1;
 
     if (!f) {
         syslog(LOG_ERR, "cannot open config %s: %s", CONFIG_FILE,
@@ -341,6 +373,22 @@ static int load_config(void)
                 } else {
                     out_limit = ol;
                 }
+                continue;
+            }
+
+            if (in_global && strcmp(key, "subnet_filter") == 0) {
+                /* accept 0/1 and the UCI boolean spellings */
+                if (strcmp(val, "0") == 0 || strcmp(val, "false") == 0 ||
+                    strcmp(val, "no") == 0 || strcmp(val, "off") == 0)
+                    subnet_filter = 0;
+                else if (strcmp(val, "1") == 0 || strcmp(val, "true") == 0 ||
+                         strcmp(val, "yes") == 0 || strcmp(val, "on") == 0)
+                    subnet_filter = 1;
+                else
+                    syslog(LOG_WARNING,
+                           "invalid subnet_filter '%s' (use 0/1, true/"
+                           "false, yes/no, on/off), using %d",
+                           val, subnet_filter);
                 continue;
             }
 
@@ -630,16 +678,23 @@ static void ensure_out_files(void)
     }
 }
 
-/* Append a single IP to its list's per-family output file.
- * `log` controls whether the detailed syslog line is emitted; the
- * caller rate-limits it so a startup burst cannot flood syslog.
- * Returns 1 if the IP was written, 0 on failure. */
+/* Append a single entry to its list's per-family output file. With
+ * subnet_filter enabled, `ip` is collapsed to its /24 (IPv4) or /64
+ * (IPv6) subnet first; `log` controls whether the detailed syslog
+ * line is emitted (the caller rate-limits it so a startup burst
+ * cannot flood syslog). Returns 1 if the entry was written, 0 on
+ * failure. */
 static int append_ip(const char *name, const char *ip, const char *ptr,
                      int log)
 {
     char path[512];
+    char entry[INET6_ADDRSTRLEN];
+    const char *w = ip;
     int v6 = strchr(ip, ':') != NULL;
     FILE *f;
+
+    if (subnet_filter && to_subnet(ip, entry, sizeof(entry)) == 0)
+        w = entry;
 
     out_path(path, sizeof(path), name, v6);
     f = fopen(path, "a");
@@ -647,11 +702,17 @@ static int append_ip(const char *name, const char *ip, const char *ptr,
         syslog(LOG_ERR, "cannot open %s: %s", path, strerror(errno));
         return 0;
     }
-    fprintf(f, "%s\n", ip);
+    fprintf(f, "%s\n", w);
     fclose(f);
-    if (log)
-        CF_LOG(LOG_BASIC, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
-               ip, ptr, name, path);
+    if (log) {
+        if (w == entry)
+            CF_LOG(LOG_BASIC, LOG_INFO,
+                   "blocked subnet %s (from %s, %s) for list '%s' -> %s",
+                   entry, ip, ptr, name, path);
+        else
+            CF_LOG(LOG_BASIC, LOG_INFO, "blocked %s (%s) for list '%s' -> %s",
+                   ip, ptr, name, path);
+    }
     return 1;
 }
 
