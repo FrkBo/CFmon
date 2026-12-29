@@ -795,7 +795,7 @@ static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN + 8],
 /* Append "add element <table> <set> { ... }" for one family, with no
  * trailing comma after the last element (nft rejects "a, b, }"). */
 static void add_elements(char *script, size_t cap, size_t *off,
-                         const char *set, char ips[][INET6_ADDRSTRLEN],
+                         const char *set, char ips[][INET6_ADDRSTRLEN + 8],
                          int n)
 {
     int i;
