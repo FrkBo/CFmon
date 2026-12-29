@@ -129,6 +129,13 @@ return view.extend({
 			if (!name)
 				return _('List name must not be empty');
 
+			/* names become filenames and nft identifiers: only
+			 * letters, digits, dash and underscore, max 31 chars
+			 * (same rule the daemon enforces) */
+			if (name.length > 31 || !/^[A-Za-z0-9_-]+$/.test(name))
+				return _('List name "%s" is invalid: use only letters, '
+				       + 'digits, dashes and underscores, max 31 characters', name);
+
 			var sections = uci.sections('cfmon', 'list'), i, other;
 			for (i = 0; i < sections.length; i++) {
 				other = sections[i];
