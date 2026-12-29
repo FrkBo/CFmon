@@ -115,9 +115,30 @@ return view.extend({
 
 		o = s.option(form.Value, 'name', _('List name'),
 			_('Used as filename and nft set name. Only letters, digits, '
-			  + 'underscores and hyphens (max 31 characters).'));
+			  + 'underscores and hyphens (max 31 characters). Must be '
+			  + 'unique (case-insensitive).'));
 		o.datatype = 'and("maxlength(31)", regpath("^[A-Za-z0-9_-]+$"))';
 		o.required = true;
+		/* the datatype covers format, but not emptiness of a freshly
+		 * added (untouched) row, nor uniqueness: names become filenames
+		 * and nft identifiers, and the filesystem is case-insensitive,
+		 * so compare case-insensitively across all list sections */
+		o.validate = function(section_id, value) {
+			var name = (value || '').trim();
+
+			if (!name)
+				return _('List name must not be empty');
+
+			var sections = uci.sections('cfmon', 'list'), i, other;
+			for (i = 0; i < sections.length; i++) {
+				other = sections[i];
+				if (other['.name'] === section_id)
+					continue;
+				if ((other.name || '').trim().toLowerCase() === name.toLowerCase())
+					return _('List name "%s" is already used by another list', name);
+			}
+			return null;
+		};
 
 		/* Domains per list: DynamicList gives add/remove row buttons */
 		o = s.option(form.DynamicList, 'domain', _('Domains'),
