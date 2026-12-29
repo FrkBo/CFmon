@@ -555,7 +555,7 @@ static const char *lookup_ptr(const char *ip)
 
 /* Scan the conntrack table; collect unique src/dst IPs from TCP and
  * UDP entries (both IPv4 and IPv6) into ips[]. */
-static int scan_conntrack(char ips[][INET6_ADDRSTRLEN], int *n_ips)
+static int scan_conntrack(char ips[][INET6_ADDRSTRLEN + 8], int *n_ips)
 {
     FILE *f = fopen(CONNTRACK_FILE, "r");
     char line[1024];
