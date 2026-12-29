@@ -193,7 +193,7 @@ static void on_signal(int sig)
     running = 0;
 }
 
-static int ip_in_list(const char *ip, char list[][INET6_ADDRSTRLEN], int n)
+static int ip_in_list(const char *ip, char list[][INET6_ADDRSTRLEN + 8], int n)
 {
     int i;
     for (i = 0; i < n; i++)
