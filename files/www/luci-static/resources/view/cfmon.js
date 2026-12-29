@@ -95,6 +95,15 @@ return view.extend({
 		o.default = 'basic';
 		o.required = true;
 
+		/* subnet filter toggle */
+		o = s.option(form.Flag, 'subnet_filter', _('Subnet filter'),
+			_('When enabled (default), IPs written to the output '
+			  + 'files and nft sets are collapsed to their subnet: '
+			  + '/24 for IPv4, /64 for IPv6. Whole CDN subnets are '
+			  + 'blocked instead of single hosts. Disable to write '
+			  + 'individual IPs.'));
+		o.default = '1';
+
 		/* Named lists: add via "Add", remove via the trash icon */
 		s = m.section(form.TypedSection, 'list', _('Monitored lists'),
 			_('Each list has a name and one or more domains. The name is '
