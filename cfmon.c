@@ -289,6 +289,7 @@ static int load_config(void)
     char line[512];
     struct list_cfg *cur = NULL;
     int n = 0;
+    int i;
     int in_global = 0;
 
     n_lists = 0;
