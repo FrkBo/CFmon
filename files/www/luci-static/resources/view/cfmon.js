@@ -148,16 +148,33 @@ return view.extend({
 		};
 
 		/* uci validation only runs on Save & Apply; also block the
-		 * apply outright when any list has an empty name, so an
-		 * untouched row added via Add cannot reach the config */
+		 * apply outright when any list has an empty name or no
+		 * domains, so an untouched row added via Add cannot reach
+		 * the config */
 		s.handleApply = function(section_id, e) {
-			var sections = uci.sections('cfmon', 'list'), i, name;
+			var sections = uci.sections('cfmon', 'list'), i, j, name, domains, n;
 
 			for (i = 0; i < sections.length; i++) {
 				name = (sections[i].name || '').trim();
 				if (!name) {
 					ui.addError('cfmon',
 						_('Every list needs a name - fill in the empty List name field before saving'));
+					return false;
+				}
+
+				/* the DynamicList always shows one empty row for a new
+				 * entry: count only non-empty domains and error only
+				 * when a list has none at all */
+				domains = Array.isArray(sections[i].domain)
+					        ? sections[i].domain : [];
+				n = 0;
+				for (j = 0; j < domains.length; j++) {
+					if ((domains[j] || '').trim())
+						n++;
+				}
+				if (n === 0) {
+					ui.addError('cfmon',
+						_('List "%s" needs at least one domain - add one before saving', name));
 					return false;
 				}
 			}
@@ -174,10 +191,8 @@ return view.extend({
 		 * applies the required check and the datatype to the
 		 * DynamicList value including the always-present empty
 		 * add-new row, which errors even when the list already
-		 * has domains. validate below checks the hostname format
-		 * of the non-empty entries only; emptiness is not
-		 * enforced here (the daemon rejects domain-less lists at
-		 * config load). */
+		 * has domains. validate below enforces the rules on the
+		 * non-empty entries only. */
 		o.validate = function(section_id, value) {
 			var domains = [], i, d;
 
@@ -186,8 +201,18 @@ return view.extend({
 			else if (typeof value === 'string' && value.trim())
 				domains = [value];
 
+			/* the only emptiness rule: the list must provide at
+			 * least one domain; empty rows are the add-new
+			 * prompt and are ignored */
+			for (i = 0; i < domains.length; i++) {
+				if ((domains[i] || '').trim())
+					break;
+			}
+			if (i === domains.length)
+				return _('Each list needs at least one domain');
+
 			/* hostname format, checked on the filled entries only
-			 * (empty rows are the add-new prompt and ignored) */
+			 * (same shape as the datatype, minus the empty row) */
 			for (i = 0; i < domains.length; i++) {
 				d = (domains[i] || '').trim();
 				if (d && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$/.test(d))
