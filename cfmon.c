@@ -101,8 +101,9 @@ static volatile sig_atomic_t reload_requested = 0;
  *                naming the IP address and its domain (PTR)
  *   2 = full   - basic, plus nft set updates and per-list output
  *                file paths
- * Errors and warnings (bad config, nft failures, DNS failures)
- * are logged at every level so problems never go invisible. */
+ * Errors and warnings (bad config, nft failures) are logged at every
+ * level so problems never go invisible; reverse-lookup failures are
+ * rate-limited noise and only appear at full level. */
 #define LOG_QUIET  0
 #define LOG_BASIC  1
 #define LOG_FULL   2
@@ -539,10 +540,11 @@ static const char *lookup_ptr(const char *ip)
             dns_failures = 0;
         } else {
             dns_failures++;
-            /* rate limit: log the first failure, then every
-             * FAIL_LOG_EVERY-th consecutive one */
+            /* rate limit: count the first failure, then every
+             * FAIL_LOG_EVERY-th consecutive one; only logged at
+             * full log level, so 'loglevel basic' stays quiet */
             if (dns_failures == 1 || dns_failures % FAIL_LOG_EVERY == 0)
-                syslog(LOG_WARNING,
+                CF_LOG(LOG_FULL, LOG_WARNING,
                        "reverse lookup failed for %s "
                        "(consecutive failure #%d, errno %d)",
                        ip, dns_failures, errno);
