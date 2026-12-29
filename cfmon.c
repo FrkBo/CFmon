@@ -220,28 +220,6 @@ static int valid_name(const char *s)
     return 1;
 }
 
-/* Is this a usable domain entry? A 'list domain' with no characters
- * after unquoting and whitespace stripping is an empty row (e.g. a
- * placeholder added by the LuCI form) and must not reach the loaded
- * config. */
-static int valid_domain(const char *s)
-{
-    size_t i, n;
-
-    for (i = 0; (i + 1 < NI_MAXHOST && s[i]); i++)
-        if (s[i] == ' ' || s[i] == '\t')
-            break;
-    n = i;
-
-    if (n == 0)
-        return 0;
-    for (i = 0; i < n; i++)
-        if (!isalnum((unsigned char)s[i]) && s[i] != '.' && s[i] != '-' &&
-            s[i] != '_')
-            return 0;
-    return 1;
-}
-
 /* Does hostname equal or fall under any domain of the given list? */
 static int host_in_list(const char *host, const struct list_cfg *l)
 {
@@ -290,7 +268,6 @@ static int load_config(void)
     struct list_cfg *cur = NULL;
     int n = 0;
     int in_global = 0;
-    int bad = -1;    /* lists[] entry index with an invalid name */
 
     n_lists = 0;
     check_interval = CHECK_INTERVAL;
@@ -453,12 +430,6 @@ static int load_config(void)
                            "domains (max %d)", cur->name, MAX_DOMAINS);
                     continue;
                 }
-                val = unquote(val);
-                if (!valid_domain(val)) {
-                    syslog(LOG_WARNING, "list '%s': invalid domain "
-                           "'%s', skipping", cur->name, val);
-                    continue;
-                }
                 strncpy(cur->domains[cur->n_domains], val, NI_MAXHOST - 1);
                 cur->domains[cur->n_domains][NI_MAXHOST - 1] = '\0';
                 cur->n_domains++;
@@ -467,24 +438,9 @@ static int load_config(void)
     }
     fclose(f);
 
-    /* a list section with a valid name but no (non-empty) domains is
-     * rejected: the daemon has nothing to resolve, and the LuCI form
-     * enforces the same rule (at least one domain per list) */
-    for (i = 0; i < n; i++) {
-        if (lists[i].n_domains == 0) {
-            syslog(LOG_ERR, "list '%s' has no domains, ignoring it",
-                   lists[i].name);
-            if (n - 1 > i)
-                memmove(&lists[i], &lists[i + 1],
-                        (size_t)(n - 1 - i) * sizeof(lists[0]));
-            n--;
-            i--;
-        }
-    }
-
     n_lists = n;
     if (n == 0) {
-        syslog(LOG_WARNING, "config %s defines no usable lists", CONFIG_FILE);
+        syslog(LOG_WARNING, "config %s defines no lists", CONFIG_FILE);
     } else {
         int i;
         CF_LOG(LOG_BASIC, LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
