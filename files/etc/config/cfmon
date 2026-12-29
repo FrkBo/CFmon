@@ -31,6 +31,12 @@
 #                     cycle are dropped (rotation) and the nft sets
 #                     are rebuilt from the file.
 #
+#   option subnet_filter  collapse IPs to their subnet before writing
+#                     to the output files and nft sets (default 1):
+#                     /24 for IPv4, /64 for IPv6, so whole CDN
+#                     subnets are blocked instead of single hosts.
+#                     0/1, true/false, yes/no, on/off accepted.
+#
 # Each `config list` section defines one named list. The name is used
 # for:
 #   - the output files  /etc/luci-uploads/<name>_ipv4.txt
@@ -57,6 +63,7 @@
 config globals 'globals'
 	option interval '60'
 	option loglevel 'basic'
+	option subnet_filter '1'
 
 config list
 	option name 'cfmonlist1'
