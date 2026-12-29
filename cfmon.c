@@ -143,29 +143,25 @@ static long out_limit = DEFAULT_OUT_LIMIT;
 
 /* Subnet filter, read from 'option subnet_filter' in the config's
  * global section (default on): when set, IPs written to the output
- * files are collapsed to their subnet - /24 for IPv4, /64 for IPv6 -
- * so whole CDN subnets are blocked instead of single hosts. */
+ * files carry their CIDR subnet prefix - /24 for IPv4, /64 for
+ * IPv6 - so whole CDN subnets are matched instead of single hosts. */
 static int subnet_filter = 1;
 
-/* Collapse an address to its subnet: first 24 bits for IPv4, first
- * 64 bits for IPv6 (host part zeroed). Writes the result to `out`.
- * Returns 0 on success. */
+/* Annotate an address with its subnet prefix in CIDR notation: the
+ * address is kept as-is and suffixed with /24 for IPv4 or /64 for
+ * IPv6. Writes the result to `out`. Returns 0 on success. */
 static int to_subnet(const char *ip, char *out, size_t outlen)
 {
     struct in_addr a4;
     struct in6_addr a6;
 
     if (inet_pton(AF_INET, ip, &a4) == 1) {
-        unsigned char *b = (unsigned char *)&a4;
-
-        b[3] = 0;
-        if (inet_ntop(AF_INET, &a4, out, outlen) == NULL)
+        if ((size_t)snprintf(out, outlen, "%s/24", ip) >= outlen)
             return -1;
         return 0;
     }
     if (inet_pton(AF_INET6, ip, &a6) == 1) {
-        memset(a6.s6_addr + 8, 0, 8);
-        if (inet_ntop(AF_INET6, &a6, out, outlen) == NULL)
+        if ((size_t)snprintf(out, outlen, "%s/64", ip) >= outlen)
             return -1;
         return 0;
     }
