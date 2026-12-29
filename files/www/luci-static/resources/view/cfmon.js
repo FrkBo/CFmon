@@ -113,54 +113,39 @@ return view.extend({
 		s.addremove = true;
 		s.sortable = true;
 
-		o = s.option(form.Value, 'name', _('List name'),
+				o = s.option(form.Value, 'name', _('List name'),
 			_('Used as filename and nft set name. Only letters, digits, '
 			  + 'underscores and hyphens (max 31 characters). Must be '
 			  + 'unique (case-insensitive).'));
-		o.datatype = 'and("maxlength(31)", regpath("^[A-Za-z0-9_-]+$"))';
-		o.required = true;
-		/* the datatype covers format, but not emptiness of a freshly
-		 * added (untouched) row, nor uniqueness: names become filenames
-		 * and nft identifiers, and the filesystem is case-insensitive,
-		 * so compare case-insensitively across all list sections */
+		o.datatype = 'and(maxlength(31), regexp("^[A-Za-z0-9_-]+$"))';
+		o.optional = false;
+		o.rmempty = false;
+
 		o.validate = function(section_id, value) {
 			var name = (value || '').trim();
 
 			if (!name)
 				return _('List name must not be empty');
 
-			/* names become filenames and nft identifiers: only
-			 * letters, digits, dash and underscore, max 31 chars
-			 * (same rule the daemon enforces) */
 			if (name.length > 31 || !/^[A-Za-z0-9_-]+$/.test(name))
 				return _('List name "%s" is invalid: use only letters, '
-				       + 'digits, dashes and underscores, max 31 characters', name);
+				       + 'digits, dashes and underscores, max 31 characters').format(name);
 
-			var sections = uci.sections('cfmon', 'list'), i, other;
-			for (i = 0; i < sections.length; i++) {
-				other = sections[i];
-				if (other['.name'] === section_id)
+			/* Check against both saved UCI sections and current unsaved DOM inputs */
+			var sections = uci.sections('cfmon', 'list');
+			for (var i = 0; i < sections.length; i++) {
+				var sid = sections[i]['.name'];
+				if (sid === section_id)
 					continue;
-				if ((other.name || '').trim().toLowerCase() === name.toLowerCase())
-					return _('List name "%s" is already used by another list', name);
-			}
-			return null;
-		};
 
-		/* uci validation only runs on Save & Apply; also block the
-		 * apply outright when any list has an empty name, so an
-		 * untouched row added via Add cannot reach the config */
-		s.handleApply = function(section_id, e) {
-			var sections = uci.sections('cfmon', 'list'), i, name;
+				var otherVal = this.section.formvalue(sid, 'name');
+				if (otherVal === null || otherVal === undefined)
+					otherVal = sections[i].name;
 
-			for (i = 0; i < sections.length; i++) {
-				name = (sections[i].name || '').trim();
-				if (!name) {
-					ui.addError('cfmon',
-						_('Every list needs a name - fill in the empty List name field before saving'));
-					return false;
-				}
+				if ((otherVal || '').trim().toLowerCase() === name.toLowerCase())
+					return _('List name "%s" is already used by another list').format(name);
 			}
+
 			return true;
 		};
 
@@ -171,7 +156,24 @@ return view.extend({
 			  + 'e.g. cloudfront.net matches '
 			  + 'server-13-249-160-15.fra60.r.cloudfront.net.'));
 		o.optional = false;
+		o.rmempty = false;
 		o.datatype = 'hostname';
+
+		o.validate = function(section_id, value) {
+			/* DynamicList passes an array of entered strings (or empty/undefined) */
+			var list = Array.isArray(value) ? value : (value ? [value] : []);
+			var validCount = 0;
+
+			for (var i = 0; i < list.length; i++) {
+				if ((list[i] || '').trim() !== '')
+					validCount++;
+			}
+
+			if (validCount === 0)
+				return _('At least one domain must be entered');
+
+			return true;
+		};
 
 		return m.render();
 	}
