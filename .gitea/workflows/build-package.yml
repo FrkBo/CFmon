@@ -1,14 +1,13 @@
 name: Build OpenWrt package
 
 on:
-  push:
+  workflow_dispatch::
     branches: [ main ]
     paths:
       - 'cfmon.c'
       - 'Makefile'
       - 'files/**'
       - '.gitea/workflows/**'
-  workflow_dispatch:
 
 jobs:
   build:
