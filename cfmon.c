@@ -290,7 +290,6 @@ static int load_config(void)
     struct list_cfg *cur = NULL;
     int n = 0;
     int in_global = 0;
-    int bad = -1;    /* lists[] entry index with an invalid name */
 
     n_lists = 0;
     check_interval = CHECK_INTERVAL;
