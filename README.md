@@ -5,7 +5,7 @@ table for **TCP and UDP** connections (IPv4 and IPv6) to configured
 CDN domains, and maintains per-list IP files plus nftables sets that
 the firewall uses to block them. cfmon is an acronym for CDN Flow
 Monitor. CFmon only updates the IPset files defined in the firewall
-ruleset.
+ruleset. Via the firewall ruleset blocking can be time-based.
 
 ## Use case
 
