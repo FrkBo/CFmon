@@ -127,11 +127,6 @@ return view.extend({
 			  + 'server-13-249-160-15.fra60.r.cloudfront.net.'));
 		o.optional = false;
 		o.datatype = 'hostname';
-		o.remove = function(ev, btn, section) {
-			if (uci.changed('cfmon') && Object.keys(uci.sections('cfmon', 'list')).length <= 1)
-				return ui.addError('cfmon', _('At least one list must remain'));
-			return form.Value.prototype.remove.call(this, ev, btn, section);
-		};
 
 		return m.render();
 	}
