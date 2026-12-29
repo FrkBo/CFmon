@@ -957,11 +957,19 @@ int main(int argc, char *argv[])
 
             for (i = 0; i < n_ips; i++) {
                 const char *ptr;
+                char entry[INET6_ADDRSTRLEN];
+                const char *w = ips[i];
 
                 /* skip private/loopback/link-local/ULA addresses:
                  * they can never match a public CDN domain */
                 if (nonroutable_ip(ips[i]))
                     continue;
+
+                /* with the subnet filter on, the file (and the nft
+                 * sets) hold subnets; dedupe on what gets written */
+                if (subnet_filter &&
+                    to_subnet(ips[i], entry, sizeof(entry)) == 0)
+                    w = entry;
 
                 ptr = lookup_ptr(ips[i]);
 
@@ -974,7 +982,7 @@ int main(int argc, char *argv[])
                         continue;
                     if (n_written[l] >= MAX_IPS)
                         continue;
-                    if (ip_in_list(ips[i], written[l], n_written[l]))
+                    if (ip_in_list(w, written[l], n_written[l]))
                         continue;
 
                     if (append_ip(lists[l].name, ips[i], ptr,
@@ -984,7 +992,7 @@ int main(int argc, char *argv[])
                     }
                     if (n_logged < log_limit)
                         n_logged++;
-                    strncpy(written[l][n_written[l]++], ips[i],
+                    strncpy(written[l][n_written[l]++], w,
                             INET6_ADDRSTRLEN - 1);
                     n_appended++;
                 }
