@@ -187,37 +187,24 @@ return view.extend({
 			  + '(PTR) record equals a domain or is a subdomain of it, '
 			  + 'e.g. cloudfront.net matches '
 			  + 'server-13-249-160-15.fra60.r.cloudfront.net.'));
-		/* no optional=false and no datatype here: the framework
-		 * applies the required check and the datatype to the
-		 * DynamicList value including the always-present empty
-		 * add-new row, which errors even when the list already
-		 * has domains. validate below enforces the rules on the
-		 * non-empty entries only. */
+		o.optional = false;
+		o.datatype = 'hostname';
+		/* optional=false marks the list required and the datatype
+		 * checks each filled row, but a freshly added (untouched)
+		 * row is always shown empty as the entry prompt: the only
+		 * rule is that a list must provide at least one domain,
+		 * so count the non-empty entries and error only when
+		 * there are none */
 		o.validate = function(section_id, value) {
-			var domains = [], i, d;
+			var domains = Array.isArray(value) ? value : [], i, n = 0;
 
-			if (Array.isArray(value))
-				domains = value;
-			else if (typeof value === 'string' && value.trim())
-				domains = [value];
-
-			/* the only emptiness rule: the list must provide at
-			 * least one domain; empty rows are the add-new
-			 * prompt and are ignored */
 			for (i = 0; i < domains.length; i++) {
 				if ((domains[i] || '').trim())
-					break;
+					n++;
 			}
-			if (i === domains.length)
-				return _('Each list needs at least one domain');
 
-			/* hostname format, checked on the filled entries only
-			 * (same shape as the datatype, minus the empty row) */
-			for (i = 0; i < domains.length; i++) {
-				d = (domains[i] || '').trim();
-				if (d && !/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$/.test(d))
-					return _('Domain "%s" is not a valid hostname', d);
-			}
+			if (n === 0)
+				return _('Each list needs at least one domain');
 
 			return null;
 		};
