@@ -152,7 +152,7 @@ return view.extend({
 		 * domains, so an untouched row added via Add cannot reach
 		 * the config */
 		s.handleApply = function(section_id, e) {
-			var sections = uci.sections('cfmon', 'list'), i, j, name, domains, n;
+			var sections = uci.sections('cfmon', 'list'), i, j, name, domains;
 
 			for (i = 0; i < sections.length; i++) {
 				name = (sections[i].name || '').trim();
@@ -162,20 +162,18 @@ return view.extend({
 					return false;
 				}
 
-				/* the DynamicList always shows one empty row for a new
-				 * entry: count only non-empty domains and error only
-				 * when a list has none at all */
-				domains = Array.isArray(sections[i].domain)
-					        ? sections[i].domain : [];
-				n = 0;
-				for (j = 0; j < domains.length; j++) {
-					if ((domains[j] || '').trim())
-						n++;
-				}
-				if (n === 0) {
+				domains = sections[i].domain;
+				if (!Array.isArray(domains) || domains.length === 0) {
 					ui.addError('cfmon',
 						_('List "%s" needs at least one domain - add one before saving', name));
 					return false;
+				}
+				for (j = 0; j < domains.length; j++) {
+					if (!(domains[j] || '').trim()) {
+						ui.addError('cfmon',
+							_('List "%s" has an empty domain row - fill it in or remove it before saving', name));
+						return false;
+					}
 				}
 			}
 			return true;
@@ -190,21 +188,20 @@ return view.extend({
 		o.optional = false;
 		o.datatype = 'hostname';
 		/* optional=false marks the list required and the datatype
-		 * checks each filled row, but a freshly added (untouched)
-		 * row is always shown empty as the entry prompt: the only
-		 * rule is that a list must provide at least one domain,
-		 * so count the non-empty entries and error only when
-		 * there are none */
+		 * checks each row, but neither rejects a list with zero
+		 * entries or a freshly added (untouched, empty) row: the
+		 * daemon needs at least one domain to resolve, so validate
+		 * the whole list value here (DynamicList passes an array) */
 		o.validate = function(section_id, value) {
-			var domains = Array.isArray(value) ? value : [], i, n = 0;
+			var domains = Array.isArray(value) ? value : [], i;
+
+			if (domains.length === 0)
+				return _('Each list needs at least one domain');
 
 			for (i = 0; i < domains.length; i++) {
-				if ((domains[i] || '').trim())
-					n++;
+				if (!(domains[i] || '').trim())
+					return _('Domain fields must not be empty - fill in or remove the empty row');
 			}
-
-			if (n === 0)
-				return _('Each list needs at least one domain');
 
 			return null;
 		};
