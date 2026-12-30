@@ -1011,6 +1011,7 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
 {
     struct nfct_handle *h;
     struct flush_ctx fc = { ips, n_ips, NULL, 0, 0 };
+    uint32_t family = AF_UNSPEC;
     int deleted = 0;
     int i;
 
@@ -1034,10 +1035,11 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
 
     /* Dump the whole table; nfct_catch() pumps the netlink events and
      * delivers every entry (both families) to flush_cb(). The third
-     * argument of nfct_query() is a conntrack filter object or NULL -
-     * NOT an address-family int; passing &family dereferenced a plain
-     * int as a struct nf_conntrack * and crashed the daemon. */
-    if (nfct_query(h, NFCT_Q_DUMP, NULL) < 0)
+     * argument of nfct_query() must never be NULL: the library asserts
+     * data != NULL (api.c:1002), and for NFCT_Q_DUMP it is read as a
+     * uint32_t protocol family and copied into the request header.
+     * AF_UNSPEC dumps both families in one query. */
+    if (nfct_query(h, NFCT_Q_DUMP, &family) < 0)
         syslog(LOG_WARNING, "conntrack flush: dump failed: %s",
                strerror(errno));
     if (nfct_catch(h) < 0)
