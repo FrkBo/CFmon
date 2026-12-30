@@ -15,14 +15,15 @@ include $(INCLUDE_DIR)/package.mk
 #   rpcd       - hosts the uci-access plugin; the ACL grant in
 #                files/root/usr/share/rpcd/acl.d/ permits read/write
 #                on the cfmon config only
-# The daemon shells out to the nft binary shipped with firewall4, so
-# no nftables package dependency is needed; luci-mod-rpc is a legacy
-# module this view never calls.
+# The daemon shells out to the nft binary shipped with firewall4 and
+# to the conntrack binary from conntrack-tools, so no nftables package
+# dependency is needed; luci-mod-rpc is a legacy module this view never
+# calls.
 define Package/cfmon
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Monitor conntrack for CDN domains and populate nft sets
-  DEPENDS:=+luci-base +rpcd +libnetfilter-conntrack
+  DEPENDS:=+luci-base +rpcd +conntrack
 endef
 
 define Package/cfmon/description
@@ -41,10 +42,10 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	$(TARGET_CC) $(TARGET_CFLAGS) -I$(STAGING_DIR)/usr/include \
+	$(TARGET_CC) $(TARGET_CFLAGS) \
 		-o $(PKG_BUILD_DIR)/cfmon \
 		$(PKG_BUILD_DIR)/cfmon.c \
-		$(TARGET_LDFLAGS) -lnetfilter_conntrack
+		$(TARGET_LDFLAGS)
 endef
 
 # Install the compiled binary and the files/ tree explicitly. Copying
