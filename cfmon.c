@@ -967,27 +967,50 @@ static int update_nft_sets(void)
     return 0;
 }
 
-/* Is addr (network byte order, as stored in the conntrack attributes)
- * equal to one of the newly-added IPs? Both directions are matched:
- * an IP may appear as the source in one entry and as the destination
- * in another. */
-static int addr_matches_new(const void *addr, socklen_t alen,
-                            const char *const *ips, int n)
+/* Delete the conntrack entries whose source or destination is one of
+ * the newly-added IPs (raw addresses collected by scan_conntrack for
+ * this cycle), for both families and in both directions, by shelling
+ * out to the conntrack-tools binary:
+ *
+ *     conntrack -D -s <ip>   and   conntrack -D -d <ip>
+ *
+ * per IP. This replaces the libnetfilter_conntrack implementation, which
+ * kept producing netlink-protocol bugs (wrong DUMP argument, undrained
+ * NLM_F_ACK replies, NULL-ct callback, pointer-stride mistakes). The
+ * shell approach is trivially correct and the cost - one process spawn
+ * per IP per direction, bounded by MAX_IPS - is fine for a daemon that
+ * runs every 60s. Called only after the nft set update succeeded, so
+ * blocked IPs do not keep riding their already-accepted flows. Returns
+ * the number of delete commands that ran, or -1 if conntrack could not
+ * be run at all (logged as a warning; the daemon keeps running). */
+static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
 {
-    int i;
+    static char cmd[256];
+    FILE *p;
+    int i, ran = 0;
 
-    for (i = 0; i < n; i++) {
-        struct in_addr a4;
-        struct in6_addr a6;
+    if (n_ips <= 0)
+        return 0;
 
-        if (alen == sizeof(a4) && inet_pton(AF_INET, ips[i], &a4) == 1 &&
-            memcmp(addr, &a4, sizeof(a4)) == 0)
-            return 1;
-        if (alen == sizeof(a6) && inet_pton(AF_INET6, ips[i], &a6) == 1 &&
-            memcmp(addr, &a6, sizeof(a6)) == 0)
-            return 1;
+    for (i = 0; i < n_ips; i++) {
+        for (int dir = 0; dir < 2; dir++) {
+            snprintf(cmd, sizeof(cmd), "conntrack -D -%c '%s' >/dev/null 2>&1",
+                     dir ? 'd' : 's', ips[i]);
+            p = popen(cmd, "r");
+            if (!p) {
+                syslog(LOG_WARNING, "conntrack flush: cannot run conntrack: %s",
+                       strerror(errno));
+                return ran > 0 ? ran : -1;
+            }
+            pclose(p);
+            ran++;
+        }
     }
-    return 0;
+
+    CF_LOG(LOG_FULL, LOG_INFO,
+           "ran %d conntrack delete command(s) for %d newly-added IP(s)",
+           ran, n_ips);
+    return ran;
 }
 
 /* Callback state for the conntrack dump: the newly-added IPs to
