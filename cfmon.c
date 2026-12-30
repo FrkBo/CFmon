@@ -618,7 +618,7 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN + 8], int *n_ips)
     while (fgets(line, sizeof(line), f)) {
         char tmp[1024], *saveptr, *tok;
         int proto = -1;      /* IP protocol number, positional field */
-        char addrs[4][INET6_ADDRSTRLEN]; /* src/dst address values   */
+        char addrs[4][INET6_ADDRSTRLEN + 8]; /* src/dst address values */
         int n_addrs = 0;
         int field = 0;       /* positional field index               */
 
@@ -649,8 +649,8 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN + 8], int *n_ips)
             if ((strcmp(tok, "src") == 0 || strcmp(tok, "dst") == 0 ||
                  strcmp(tok, "src6") == 0 || strcmp(tok, "dst6") == 0) &&
                 n_addrs < 4) {
-                strncpy(addrs[n_addrs++], eq + 1, INET6_ADDRSTRLEN - 1);
-                addrs[n_addrs - 1][INET6_ADDRSTRLEN - 1] = '\0';
+                strncpy(addrs[n_addrs++], eq + 1, INET6_ADDRSTRLEN + 8 - 1);
+                addrs[n_addrs - 1][INET6_ADDRSTRLEN + 8 - 1] = '\0';
             }
         }
 
@@ -671,8 +671,8 @@ static int scan_conntrack(char ips[][INET6_ADDRSTRLEN + 8], int *n_ips)
 
                 if (ok && !ip_in_list(addrs[a], ips, *n_ips) &&
                     *n_ips < MAX_IPS) {
-                    strncpy(ips[*n_ips], addrs[a], INET6_ADDRSTRLEN - 1);
-                    ips[*n_ips][INET6_ADDRSTRLEN - 1] = '\0';
+                    strncpy(ips[*n_ips], addrs[a], INET6_ADDRSTRLEN + 8 - 1);
+                    ips[*n_ips][INET6_ADDRSTRLEN + 8 - 1] = '\0';
                     (*n_ips)++;
                 }
             }
