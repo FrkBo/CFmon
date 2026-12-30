@@ -823,6 +823,28 @@ static void add_elements(char *script, size_t cap, size_t *off,
  * sets exist, flush them, and re-add all elements from the per-list
  * output files. nft -f applies the whole script as a single
  * transaction, so the sets are never observed empty. */
+
+/* setname always holds "<name>_v4" or "<name>_v6"; MAX_NAME (31 chars
+ * + NUL) plus the longest suffix ("_v6" + NUL) is 35 <= 64. This
+ * compile-time proof also quiets GCC's -Wformat-truncation, which
+ * cannot correlate load_config()'s runtime name-length validation
+ * with the snprintf calls here once this function is inlined. */
+_Static_assert(MAX_NAME - 1 + 4 <= sizeof(char setname[64]),
+               "list name plus _v4/_v6 suffix must fit setname");
+
+/* Format "<name>_v4" or "<name>_v6" into setname; returns 0 on
+ * success, -1 (with a log line) if truncation somehow occurred. */
+static int setname_fmt(char *setname, size_t len, const char *name, int v6)
+{
+    int n = snprintf(setname, len, "%s_%s", name, v6 ? "v6" : "v4");
+
+    if (n < 0 || (size_t)n >= len) {
+        syslog(LOG_WARNING, "set name for list '%s' truncated", name);
+        return -1;
+    }
+    return 0;
+}
+
 static int update_nft_sets(void)
 {
     static char v4[MAX_IPS][INET6_ADDRSTRLEN + 8];
@@ -837,14 +859,14 @@ static int update_nft_sets(void)
     /* ensure each list's sets exist (self-heals after fw4 restarts),
      * then flush them */
     for (i = 0; i < n_lists && off < sizeof(script) - 512; i++) {
-        snprintf(setname, sizeof(setname), "%s_v4", lists[i].name);
+        setname_fmt(setname, sizeof(setname), lists[i].name, 0);
         off += (size_t)snprintf(script + off, sizeof(script) - off,
             "add set %s %s { type ipv4_addr; flags interval, timeout;"
             " timeout 24h; }\n"
             "flush set %s %s\n",
             NFT_TABLE, setname, NFT_TABLE, setname);
 
-        snprintf(setname, sizeof(setname), "%s_v6", lists[i].name);
+        setname_fmt(setname, sizeof(setname), lists[i].name, 1);
         off += (size_t)snprintf(script + off, sizeof(script) - off,
             "add set %s %s { type ipv6_addr; flags interval, timeout;"
             " timeout 24h; }\n"
@@ -854,12 +876,12 @@ static int update_nft_sets(void)
 
     /* re-populate each list's sets from its output files */
     for (i = 0; i < n_lists && off < sizeof(script) - 512; i++) {
-        snprintf(setname, sizeof(setname), "%s_v4", lists[i].name);
+        setname_fmt(setname, sizeof(setname), lists[i].name, 0);
         out_path(path, sizeof(path), lists[i].name, 0);
         n_v4 = read_ip_file(path, v4, MAX_IPS);
         add_elements(script, sizeof(script), &off, setname, v4, n_v4);
 
-        snprintf(setname, sizeof(setname), "%s_v6", lists[i].name);
+        setname_fmt(setname, sizeof(setname), lists[i].name, 1);
         out_path(path, sizeof(path), lists[i].name, 1);
         n_v6 = read_ip_file(path, v6, MAX_IPS);
         add_elements(script, sizeof(script), &off, setname, v6, n_v6);
