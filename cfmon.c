@@ -48,7 +48,12 @@
 #include <netdb.h>
 #include <sys/stat.h>
 #include <signal.h>
-#include <execinfo.h>
+#if defined(__has_include)
+#  if __has_include(<execinfo.h>)
+#    include <execinfo.h>
+#    define CF_HAVE_BACKTRACE 1
+#  endif
+#endif
 #include <libnetfilter_conntrack/libnetfilter_conntrack.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -220,6 +225,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc)
         syslog(LOG_ERR, "%s", buf);
     }
     {
+#ifdef CF_HAVE_BACKTRACE
         void *bt[32];
         int frames = backtrace(bt, 32);
 
@@ -227,6 +233,11 @@ static void on_crash(int sig, siginfo_t *si, void *uc)
             syslog(LOG_ERR, "cfmon crashed: backtrace (%d frames):", frames);
             backtrace_symbols_fd(bt, frames, STDERR_FILENO);
         }
+#else
+        /* musl: no backtrace(); the signal and fault address logged
+         * above plus the CF_LOG traces around the flush path are the
+         * diagnostic there. */
+#endif
     }
     _exit(128 + sig);
 }
