@@ -24,6 +24,12 @@
  *       /etc/luci-uploads/<name>_ipv6.txt
  *   - flushes and re-populates the nftables sets <name>_v4 and
  *     <name>_v6 in the fw4 table, in one atomic transaction
+ *   - after a successful nft set update, deletes the conntrack
+ *     entries (both source and destination side, IPv4 and IPv6) of
+ *     the newly-added IPs, so flows already established to them are
+ *     torn down instead of riding the accepted-connection path
+ *     (libnetfilter_conntrack; failures are logged and never fatal
+ *     to the daemon)
  *
  * The config is re-read every cycle, so edits take effect without a
  * restart. Reverse-lookup results are cached for the daemon's
@@ -42,6 +48,7 @@
 #include <netdb.h>
 #include <sys/stat.h>
 #include <signal.h>
+#include <libnetfilter_conntrack/libnetfilter_conntrack.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -99,8 +106,8 @@ static volatile sig_atomic_t reload_requested = 0;
  *   1 = basic  - one line per cycle: new connections identified,
  *                plus one line per newly identified connection
  *                naming the IP address and its domain (PTR)
- *   2 = full   - basic, plus nft set updates and per-list output
- *                file paths
+ *   2 = full   - basic, plus nft set updates, conntrack flushes
+ *                and per-list output file paths
  * Errors and warnings (bad config, nft failures) are logged at every
  * level so problems never go invisible; reverse-lookup failures are
  * rate-limited noise and only appear at full level. */
@@ -881,6 +888,110 @@ static int update_nft_sets(void)
     return 0;
 }
 
+/* Is addr (network byte order, as stored in the conntrack attributes)
+ * equal to one of the newly-added IPs? Both directions are matched:
+ * an IP may appear as the source in one entry and as the destination
+ * in another. */
+static int addr_matches_new(const void *addr, socklen_t alen,
+                            const char *const *ips, int n)
+{
+    int i;
+
+    for (i = 0; i < n; i++) {
+        struct in_addr a4;
+        struct in6_addr a6;
+
+        if (alen == sizeof(a4) && inet_pton(AF_INET, ips[i], &a4) == 1 &&
+            memcmp(addr, &a4, sizeof(a4)) == 0)
+            return 1;
+        if (alen == sizeof(a6) && inet_pton(AF_INET6, ips[i], &a6) == 1 &&
+            memcmp(addr, &a6, sizeof(a6)) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+/* Destroy the conntrack entries whose source or destination is one of
+ * the newly-added IPs (raw addresses collected by scan_conntrack for
+ * this cycle), for both families and in both directions. Called only
+ * after the nft set update succeeded, so blocked IPs do not keep
+ * riding their already-accepted flows. Returns the number of entries
+ * deleted, or -1 if the conntrack netlink handle could not be opened
+ * (logged as a warning; the daemon keeps running). */
+static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
+{
+    struct nfct_handle *h;
+    int deleted = 0;
+    int family;
+
+    if (n_ips <= 0)
+        return 0;
+
+    h = nfct_open(CONNTRACK, 0);
+    if (!h) {
+        syslog(LOG_WARNING, "conntrack flush: cannot open netlink handle: %s",
+               strerror(errno));
+        return -1;
+    }
+
+    for (family = AF_INET; family <= AF_INET6; family++) {
+        struct nf_conntrack *ct;
+        const void *addr;
+        socklen_t alen;
+
+        nfct_filter_set_family(NULL, family);
+
+        /* NFCT_Q_GET on a reply object fetches one full entry; the
+         * loop ends when the table has no more entries (-1). */
+        while ((ct = nfct_reply(h)) != NULL) {
+            int match = 0;
+            int err;
+
+            err = nfct_query(h, NFCT_Q_GET, ct);
+            if (err < 0 || err == NFCT_Q_FLUSH)
+                continue;   /* entry gone or not fetchable */
+
+            addr = nfct_attr_get_addr(ct, NFCTA_IPV4_SRC);
+            alen = sizeof(struct in_addr);
+            if (!addr) {
+                addr = nfct_attr_get_addr(ct, NFCTA_IPV6_SRC);
+                alen = sizeof(struct in6_addr);
+            }
+            if (addr && addr_matches_new(addr, alen, ips, n_ips))
+                match = 1;
+
+            addr = nfct_attr_get_addr(ct, NFCTA_IPV4_DST);
+            alen = sizeof(struct in_addr);
+            if (!addr) {
+                addr = nfct_attr_get_addr(ct, NFCTA_IPV6_DST);
+                alen = sizeof(struct in6_addr);
+            }
+            if (addr && addr_matches_new(addr, alen, ips, n_ips))
+                match = 1;
+
+            if (match) {
+                if (nfct_query(h, NFCT_Q_DESTROY, ct) < 0)
+                    syslog(LOG_WARNING, "conntrack flush: destroy failed: %s",
+                           strerror(errno));
+                else
+                    deleted++;
+            }
+            nfct_destroy(ct);
+        }
+    }
+
+    nfct_close(h);
+    if (deleted > 0)
+        CF_LOG(LOG_FULL, LOG_INFO,
+               "flushed %d conntrack entr%s for %d newly-added IP(s)",
+               deleted, deleted == 1 ? "y" : "ies", n_ips);
+    else
+        CF_LOG(LOG_FULL, LOG_INFO,
+               "no conntrack entries to flush for %d newly-added IP(s)",
+               n_ips);
+    return deleted;
+}
+
 int main(int argc, char *argv[])
 {
     /* static so the daemon doesn't stack-allocate several MB */
@@ -943,6 +1054,12 @@ int main(int argc, char *argv[])
             ensure_out_files();
 
         if (scan_conntrack(ips, &n_ips) == 0) {
+            /* raw IPs newly added to the nft sets this cycle; their
+             * conntrack entries are flushed after the update */
+            static char new_ips[MAX_IPS][INET6_ADDRSTRLEN + 8];
+            static int  new_ip_seen[MAX_IPS];
+            int n_new_ips = 0;
+            int ni, k;
             int n_appended = 0;
             int n_logged = 0;
             int n_rotated[MAX_LISTS][2]; /* entries appended per list
@@ -953,6 +1070,7 @@ int main(int argc, char *argv[])
             int li, fam;
 
             memset(n_rotated, 0, sizeof(n_rotated));
+            memset(new_ip_seen, 0, sizeof(new_ip_seen));
 
             for (i = 0; i < n_ips; i++) {
                 const char *ptr;
@@ -983,6 +1101,17 @@ int main(int argc, char *argv[])
                         continue;
                     if (ip_in_list(w, written[l], n_written[l]))
                         continue;
+
+                    /* remember this IP as newly added to the nft sets,
+                     * so its conntrack entries (src and dst side) can
+                     * be flushed once the set update succeeds */
+                    if (n_new_ips < MAX_IPS && !new_ip_seen[n_new_ips]) {
+                        strnncpy(new_ips[n_new_ips], ips[i],
+                                 INET6_ADDRSTRLEN + 8 - 1);
+                        new_ips[n_new_ips][INET6_ADDRSTRLEN + 8 - 1] = '\0';
+                        new_ip_seen[n_new_ips] = 1;
+                        n_new_ips++;
+                    }
 
                     if (append_ip(lists[l].name, ips[i], ptr,
                                   n_logged < log_limit)) {
@@ -1023,8 +1152,9 @@ int main(int argc, char *argv[])
                 }
             }
 
-            if (n_appended > 0)
-                update_nft_sets();
+            if (n_appended > 0 && update_nft_sets() == 0)
+                flush_conntrack_for_ips((const char *const *)new_ips,
+                                        n_new_ips);
 
             /* basic level: one line per cycle proving the daemon runs */
             CF_LOG(LOG_BASIC, LOG_INFO,
