@@ -1200,12 +1200,6 @@ int main(int argc, char *argv[])
                 flush_conntrack_for_ips(new_ip_ptrs, n_new_ips);
                 CF_LOG(LOG_FULL, LOG_INFO, "conntrack flush done");
             }
-
-            /* basic level: one line per cycle proving the daemon runs */
-            CF_LOG(LOG_BASIC, LOG_INFO,
-                   "cycle: %d unique IP(s) in conntrack, "
-                   "%d new identified connection(s)",
-                   n_ips, n_appended);
         } else {
             /* rate-limit the failure log like the DNS failures */
             scan_failures++;
