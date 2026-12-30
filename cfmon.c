@@ -376,7 +376,11 @@ static int load_config(void)
         }
 
         if (strcmp(kw, "option") == 0) {
-            if (in_global && strcmp(key, "loglevel") == 0) {
+            /* The global options have unique names and are accepted in
+             * any section: restricting them to "config global(s)"
+             * silently dropped the value (and fell back to the default)
+             * whenever the section was spelled differently. */
+            if (strcmp(key, "loglevel") == 0) {
                 int ll = -1;
 
                 if (strcmp(val, "quiet") == 0 || strcmp(val, "0") == 0)
@@ -396,7 +400,7 @@ static int load_config(void)
                 continue;
             }
 
-            if (in_global && strcmp(key, "log_limit") == 0) {
+            if (strcmp(key, "log_limit") == 0) {
                 long ll = strtol(val, NULL, 10);
 
                 if (ll < MIN_LOG_LIMIT || ll > MAX_LOG_LIMIT) {
@@ -410,7 +414,7 @@ static int load_config(void)
                 continue;
             }
 
-            if (in_global && strcmp(key, "out_limit") == 0) {
+            if (strcmp(key, "out_limit") == 0) {
                 long ol = strtol(val, NULL, 10);
 
                 if (ol < MIN_OUT_LIMIT || ol > MAX_OUT_LIMIT) {
@@ -424,7 +428,7 @@ static int load_config(void)
                 continue;
             }
 
-            if (in_global && strcmp(key, "subnet_filter") == 0) {
+            if (strcmp(key, "subnet_filter") == 0) {
                 /* accept 0/1 and the UCI boolean spellings */
                 if (strcmp(val, "0") == 0 || strcmp(val, "false") == 0 ||
                     strcmp(val, "no") == 0 || strcmp(val, "off") == 0)
@@ -440,7 +444,7 @@ static int load_config(void)
                 continue;
             }
 
-            if (in_global && strcmp(key, "interval") == 0) {
+            if (strcmp(key, "interval") == 0) {
                 long iv = strtol(val, NULL, 10);
 
                 if (iv < MIN_INTERVAL || iv > MAX_INTERVAL) {
@@ -492,6 +496,10 @@ static int load_config(void)
     } else {
         int i;
         CF_LOG(LOG_BASIC, LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
+        CF_LOG(LOG_BASIC, LOG_INFO,
+               "settings: interval %ds, loglevel %d, log_limit %d, "
+               "out_limit %ld, subnet_filter %d",
+               check_interval, loglevel, log_limit, out_limit, subnet_filter);
         for (i = 0; i < n; i++)
             CF_LOG(LOG_FULL, LOG_INFO, "  list '%s': %d domain(s)",
                    lists[i].name, lists[i].n_domains);
