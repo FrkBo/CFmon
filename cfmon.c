@@ -1220,6 +1220,7 @@ int main(int argc, char *argv[])
             /* raw IPs newly added to the nft sets this cycle; their
              * conntrack entries are flushed after the update */
             static char new_ips[MAX_IPS][INET6_ADDRSTRLEN + 8];
+            static const char *new_ip_ptrs[MAX_IPS];
             static int  new_ip_seen[MAX_IPS];
             int n_new_ips = 0;
             int n_appended = 0;
@@ -1272,6 +1273,7 @@ int main(int argc, char *argv[])
                                 INET6_ADDRSTRLEN + 8 - 1);
                         new_ips[n_new_ips][INET6_ADDRSTRLEN + 8 - 1] = '\0';
                         new_ip_seen[n_new_ips] = 1;
+                        new_ip_ptrs[n_new_ips] = new_ips[n_new_ips];
                         n_new_ips++;
                     }
 
@@ -1318,8 +1320,7 @@ int main(int argc, char *argv[])
                    n_appended, n_new_ips);
             if (n_appended > 0 && update_nft_sets() == 0) {
                 CF_LOG(LOG_FULL, LOG_INFO, "nft update ok, flushing conntrack");
-                flush_conntrack_for_ips((const char *const *)new_ips,
-                                        n_new_ips);
+                flush_conntrack_for_ips(new_ip_ptrs, n_new_ips);
                 CF_LOG(LOG_FULL, LOG_INFO, "conntrack flush done");
             }
 
