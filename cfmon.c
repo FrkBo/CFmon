@@ -829,7 +829,8 @@ static void add_elements(char *script, size_t cap, size_t *off,
  * compile-time proof also quiets GCC's -Wformat-truncation, which
  * cannot correlate load_config()'s runtime name-length validation
  * with the snprintf calls here once this function is inlined. */
-_Static_assert(MAX_NAME - 1 + 4 <= sizeof(char setname[64]),
+#define SETNAME_SIZE 64
+_Static_assert(MAX_NAME - 1 + 4 <= SETNAME_SIZE,
                "list name plus _v4/_v6 suffix must fit setname");
 
 /* Format "<name>_v4" or "<name>_v6" into setname; returns 0 on
@@ -851,7 +852,7 @@ static int update_nft_sets(void)
     static char v6[MAX_IPS][INET6_ADDRSTRLEN + 8];
     static char script[65536];
     size_t off = 0;
-    char setname[64], path[512];
+    char setname[SETNAME_SIZE], path[512];
     int i, n_v4, n_v6;
     FILE *p;
     int rc;
