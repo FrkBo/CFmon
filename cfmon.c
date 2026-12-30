@@ -48,13 +48,6 @@
 #include <netdb.h>
 #include <sys/stat.h>
 #include <signal.h>
-#if defined(__has_include)
-#  if __has_include(<execinfo.h>)
-#    include <execinfo.h>
-#    define CF_HAVE_BACKTRACE 1
-#  endif
-#endif
-#include <libnetfilter_conntrack/libnetfilter_conntrack.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
