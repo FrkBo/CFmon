@@ -48,6 +48,7 @@
 #include <netdb.h>
 #include <sys/stat.h>
 #include <signal.h>
+#include <execinfo.h>
 #include <libnetfilter_conntrack/libnetfilter_conntrack.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -199,6 +200,35 @@ static void on_signal(int sig)
     }
     syslog(LOG_INFO, "received signal %d, shutting down", sig);
     running = 0;
+}
+
+/* Crash handler for SIGSEGV/SIGBUS/SIGILL: log the faulting address
+ * and a best-effort backtrace before dying, so a crash in the flush
+ * path names itself in syslog instead of vanishing into a procd
+ * respawn loop. Best-effort: if any of this is not
+ * async-signal-safe we still die with the original signal. */
+static void on_crash(int sig, siginfo_t *si, void *uc)
+{
+    char buf[192];
+    int n;
+
+    (void)uc;
+    n = snprintf(buf, sizeof(buf), "cfmon crashed: signal %d, fault address %p",
+                 sig, si ? (void *)si->si_addr : NULL);
+    if (n > 0 && (size_t)n < sizeof(buf)) {
+        write(STDERR_FILENO, buf, (size_t)n);
+        syslog(LOG_ERR, "%s", buf);
+    }
+    {
+        void *bt[32];
+        int frames = backtrace(bt, 32);
+
+        if (frames > 0) {
+            syslog(LOG_ERR, "cfmon crashed: backtrace (%d frames):", frames);
+            backtrace_symbols_fd(bt, frames, STDERR_FILENO);
+        }
+    }
+    _exit(128 + sig);
 }
 
 static int ip_in_list(const char *ip, char list[][INET6_ADDRSTRLEN + 8], int n)
@@ -908,6 +938,14 @@ static int update_nft_sets(void)
                "sets left unchanged", WEXITSTATUS(rc));
         return -1;
     }
+    if (!WIFEXITED(rc)) {
+        /* nft was killed by a signal: the transaction did not
+         * complete, so never report success and let the caller skip
+         * the conntrack flush. */
+        syslog(LOG_ERR, "nft terminated abnormally (rc %d); "
+               "sets left unchanged", rc);
+        return -1;
+    }
     return 0;
 }
 
@@ -1134,6 +1172,17 @@ int main(int argc, char *argv[])
     signal(SIGTERM, on_signal);
     signal(SIGINT,  on_signal);
     signal(SIGHUP,  on_signal);
+    {
+        /* keep the default action (terminate) but log first */
+        struct sigaction sa;
+
+        memset(&sa, 0, sizeof(sa));
+        sa.sa_sigaction = on_crash;
+        sa.sa_flags = SA_SIGINFO | SA_RESTART;
+        sigaction(SIGSEGV, &sa, NULL);
+        sigaction(SIGBUS,  &sa, NULL);
+        sigaction(SIGILL,  &sa, NULL);
+    }
 
     while (running) {
         int n_ips = 0, i, l;
@@ -1254,9 +1303,14 @@ int main(int argc, char *argv[])
                 }
             }
 
-            if (n_appended > 0 && update_nft_sets() == 0)
+            CF_LOG(LOG_FULL, LOG_INFO, "cycle: about to run nft update (%d appended, %d new IP(s))",
+                   n_appended, n_new_ips);
+            if (n_appended > 0 && update_nft_sets() == 0) {
+                CF_LOG(LOG_FULL, LOG_INFO, "nft update ok, flushing conntrack");
                 flush_conntrack_for_ips((const char *const *)new_ips,
                                         n_new_ips);
+                CF_LOG(LOG_FULL, LOG_INFO, "conntrack flush done");
+            }
 
             /* basic level: one line per cycle proving the daemon runs */
             CF_LOG(LOG_BASIC, LOG_INFO,
