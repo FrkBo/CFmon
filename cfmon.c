@@ -496,7 +496,7 @@ static int load_config(void)
     } else {
         int i;
         CF_LOG(LOG_BASIC, LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
-        CF_LOG(LOG_BASIC, LOG_INFO,
+        CF_LOG(LOG_FULL, LOG_INFO,
                "settings: interval %ds, loglevel %d, log_limit %d, "
                "out_limit %ld, subnet_filter %d",
                check_interval, loglevel, log_limit, out_limit, subnet_filter);
