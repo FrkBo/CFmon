@@ -12,7 +12,7 @@ CONFDIR  := /etc/config
 all: cfmon
 
 cfmon: cfmon.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) -o $@ $< -lnetfilter_conntrack
 
 install: cfmon
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(INITDIR) $(DESTDIR)$(CONFDIR)
