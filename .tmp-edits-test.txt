@@ -1,3 +1,3 @@
-alpha
+ALPHA
 bravo
-charlie
+delta
