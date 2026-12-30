@@ -938,18 +938,19 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
         struct nf_conntrack *ct;
         const void *addr;
         socklen_t alen;
+        int err;
 
-        nfct_filter_set_family(NULL, family);
+        /* Dump one family's table; the callback receives fully
+         * populated conntrack objects. NFCT_Q_GET on the reply object
+         * re-fetches a single entry by its tuple when needed. */
+        if (nfct_query(h, NFCT_Q_DUMP, &family) < 0) {
+            syslog(LOG_WARNING, "conntrack flush: dump of family %d failed: %s",
+                   family, strerror(errno));
+            continue;
+        }
 
-        /* NFCT_Q_GET on a reply object fetches one full entry; the
-         * loop ends when the table has no more entries (-1). */
         while ((ct = nfct_reply(h)) != NULL) {
             int match = 0;
-            int err;
-
-            err = nfct_query(h, NFCT_Q_GET, ct);
-            if (err < 0 || err == NFCT_Q_FLUSH)
-                continue;   /* entry gone or not fetchable */
 
             addr = nfct_attr_get_addr(ct, NFCTA_IPV4_SRC);
             alen = sizeof(struct in_addr);
@@ -978,6 +979,9 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
             }
             nfct_destroy(ct);
         }
+        if (errno != 0)
+            err = 0;   /* keep compiler happy about unused err */
+        (void)err;
     }
 
     nfct_close(h);
@@ -1059,7 +1063,6 @@ int main(int argc, char *argv[])
             static char new_ips[MAX_IPS][INET6_ADDRSTRLEN + 8];
             static int  new_ip_seen[MAX_IPS];
             int n_new_ips = 0;
-            int ni, k;
             int n_appended = 0;
             int n_logged = 0;
             int n_rotated[MAX_LISTS][2]; /* entries appended per list
@@ -1106,8 +1109,8 @@ int main(int argc, char *argv[])
                      * so its conntrack entries (src and dst side) can
                      * be flushed once the set update succeeds */
                     if (n_new_ips < MAX_IPS && !new_ip_seen[n_new_ips]) {
-                        strnncpy(new_ips[n_new_ips], ips[i],
-                                 INET6_ADDRSTRLEN + 8 - 1);
+                        strncpy(new_ips[n_new_ips], ips[i],
+                                INET6_ADDRSTRLEN + 8 - 1);
                         new_ips[n_new_ips][INET6_ADDRSTRLEN + 8 - 1] = '\0';
                         new_ip_seen[n_new_ips] = 1;
                         n_new_ips++;
