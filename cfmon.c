@@ -911,6 +911,72 @@ static int addr_matches_new(const void *addr, socklen_t alen,
     return 0;
 }
 
+/* Callback state for the conntrack dump: the newly-added IPs to
+ * match, and clones of every entry that matches so they can be
+ * destroyed after the dump finished (the conntrack object handed to
+ * the callback is freed by the library). */
+struct flush_ctx {
+    const char *const *ips;
+    int n_ips;
+    struct nf_conntrack **match;
+    int n_match;
+    int n_alloc;
+};
+
+/* Does this conntrack entry have the given address as source or
+ * destination, in either family? Addresses are network byte order,
+ * as stored in the conntrack attributes. */
+static int ct_matches_new(struct nf_conntrack *ct, const struct flush_ctx *fc)
+{
+    uint32_t a32;
+
+    if (nfct_attr_is_set(ct, ATTR_ORIG_IPV4_SRC)) {
+        a32 = nfct_get_attr_u32(ct, ATTR_ORIG_IPV4_SRC);
+        if (addr_matches_new(&a32, sizeof(a32), fc->ips, fc->n_ips))
+            return 1;
+    }
+    if (nfct_attr_is_set(ct, ATTR_ORIG_IPV4_DST)) {
+        a32 = nfct_get_attr_u32(ct, ATTR_ORIG_IPV4_DST);
+        if (addr_matches_new(&a32, sizeof(a32), fc->ips, fc->n_ips))
+            return 1;
+    }
+    if (nfct_attr_is_set(ct, ATTR_ORIG_IPV6_SRC)) {
+        if (addr_matches_new(nfct_get_attr(ct, ATTR_ORIG_IPV6_SRC),
+                             sizeof(struct in6_addr), fc->ips, fc->n_ips))
+            return 1;
+    }
+    if (nfct_attr_is_set(ct, ATTR_ORIG_IPV6_DST)) {
+        if (addr_matches_new(nfct_get_attr(ct, ATTR_ORIG_IPV6_DST),
+                             sizeof(struct in6_addr), fc->ips, fc->n_ips))
+            return 1;
+    }
+    return 0;
+}
+
+/* Callback invoked for every conntrack object the dump delivers.
+ * Matching entries are cloned and returned as NFCT_CB_STOLEN so the
+ * library does not free them; the clones are destroyed by the caller
+ * after nfct_catch() finished. */
+static int flush_cb(enum nf_conntrack_msg_type type,
+                    struct nf_conntrack *ct, void *data)
+{
+    struct flush_ctx *fc = data;
+
+    (void)type;
+    if (ct_matches_new(ct, fc)) {
+        if (fc->n_match == fc->n_alloc) {
+            fc->n_alloc = fc->n_alloc ? fc->n_alloc * 2 : 16;
+            fc->match = realloc(fc->match,
+                                fc->n_alloc * sizeof(*fc->match));
+            if (!fc->match)
+                return NFCT_CB_STOP;
+        }
+        fc->match[fc->n_match++] = nfct_clone(ct);
+        return NFCT_CB_STOLEN;
+    }
+    return NFCT_CB_CONTINUE;
+}
+
 /* Destroy the conntrack entries whose source or destination is one of
  * the newly-added IPs (raw addresses collected by scan_conntrack for
  * this cycle), for both families and in both directions. Called only
@@ -921,7 +987,9 @@ static int addr_matches_new(const void *addr, socklen_t alen,
 static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
 {
     struct nfct_handle *h;
+    struct flush_ctx fc = { ips, n_ips, NULL, 0, 0 };
     int deleted = 0;
+    int i;
     int family;
 
     if (n_ips <= 0)
@@ -934,55 +1002,39 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
         return -1;
     }
 
-    for (family = AF_INET; family <= AF_INET6; family++) {
-        struct nf_conntrack *ct;
-        const void *addr;
-        socklen_t alen;
-        int err;
+    if (nfct_callback_register2(h, NFCT_T_ALL, flush_cb, &fc) < 0) {
+        syslog(LOG_WARNING, "conntrack flush: cannot register callback: %s",
+               strerror(errno));
+        free(fc.match);
+        nfct_close(h);
+        return -1;
+    }
 
-        /* Dump one family's table; the callback receives fully
-         * populated conntrack objects. NFCT_Q_GET on the reply object
-         * re-fetches a single entry by its tuple when needed. */
+    /* Dump each family; nfct_catch() pumps the netlink events and
+     * delivers every entry to flush_cb(). */
+    for (family = AF_INET; family <= AF_INET6; family++) {
         if (nfct_query(h, NFCT_Q_DUMP, &family) < 0) {
             syslog(LOG_WARNING, "conntrack flush: dump of family %d failed: %s",
                    family, strerror(errno));
             continue;
         }
-
-        while ((ct = nfct_reply(h)) != NULL) {
-            int match = 0;
-
-            addr = nfct_attr_get_addr(ct, NFCTA_IPV4_SRC);
-            alen = sizeof(struct in_addr);
-            if (!addr) {
-                addr = nfct_attr_get_addr(ct, NFCTA_IPV6_SRC);
-                alen = sizeof(struct in6_addr);
-            }
-            if (addr && addr_matches_new(addr, alen, ips, n_ips))
-                match = 1;
-
-            addr = nfct_attr_get_addr(ct, NFCTA_IPV4_DST);
-            alen = sizeof(struct in_addr);
-            if (!addr) {
-                addr = nfct_attr_get_addr(ct, NFCTA_IPV6_DST);
-                alen = sizeof(struct in6_addr);
-            }
-            if (addr && addr_matches_new(addr, alen, ips, n_ips))
-                match = 1;
-
-            if (match) {
-                if (nfct_query(h, NFCT_Q_DESTROY, ct) < 0)
-                    syslog(LOG_WARNING, "conntrack flush: destroy failed: %s",
-                           strerror(errno));
-                else
-                    deleted++;
-            }
-            nfct_destroy(ct);
-        }
-        if (errno != 0)
-            err = 0;   /* keep compiler happy about unused err */
-        (void)err;
+        if (nfct_catch(h) < 0)
+            syslog(LOG_WARNING, "conntrack flush: catch of family %d failed: %s",
+                   family, strerror(errno));
     }
+
+    nfct_callback_unregister2(h);
+
+    /* Destroy the clones collected during the dump. */
+    for (i = 0; i < fc.n_match; i++) {
+        if (nfct_query(h, NFCT_Q_DESTROY, fc.match[i]) < 0)
+            syslog(LOG_WARNING, "conntrack flush: destroy failed: %s",
+                   strerror(errno));
+        else
+            deleted++;
+        nfct_destroy(fc.match[i]);
+    }
+    free(fc.match);
 
     nfct_close(h);
     if (deleted > 0)
