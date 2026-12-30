@@ -603,6 +603,10 @@ static const char *lookup_ptr(const char *ip)
     return e->ptr;
 }
 
+/* Consecutive conntrack-scan failures, for the rate-limited log line
+ * and the per-cycle summary. */
+static int scan_failures = 0;
+
 /* Scan the conntrack table; collect unique src/dst IPs from TCP and
  * UDP entries (both IPv4 and IPv6) into ips[]. */
 static int scan_conntrack(char ips[][INET6_ADDRSTRLEN + 8], int *n_ips)
@@ -1217,6 +1221,7 @@ int main(int argc, char *argv[])
             ensure_out_files();
 
         if (scan_conntrack(ips, &n_ips) == 0) {
+            scan_failures = 0;
             /* raw IPs newly added to the nft sets this cycle; their
              * conntrack entries are flushed after the update */
             static char new_ips[MAX_IPS][INET6_ADDRSTRLEN + 8];
@@ -1329,7 +1334,26 @@ int main(int argc, char *argv[])
                    "cycle: %d unique IP(s) in conntrack, "
                    "%d new identified connection(s)",
                    n_ips, n_appended);
+        } else {
+            /* rate-limit the failure log like the DNS failures */
+            scan_failures++;
+            if (scan_failures == 1 || scan_failures % 10 == 0)
+                syslog(LOG_WARNING, "conntrack scan failed (%d consecutive; "
+                       "is the nf_conntrack module loaded?)", scan_failures);
         }
+
+        /* basic level: one line per cycle proving the daemon runs,
+         * outside the scan-success branch so a failing scan is still
+         * visible as cycling */
+        if (scan_failures)
+            CF_LOG(LOG_BASIC, LOG_INFO,
+                   "cycle: scan failed (%d consecutive), nothing done",
+                   scan_failures);
+        else
+            CF_LOG(LOG_BASIC, LOG_INFO,
+                   "cycle: %d unique IP(s) in conntrack, "
+                   "%d new identified connection(s)",
+                   n_ips, n_appended);
 
         for (s = 0; s < check_interval && running; s++)
             sleep(1);
