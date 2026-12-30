@@ -193,9 +193,8 @@ static int n_cache = 0;
 
 static void on_signal(int sig)
 {
-    (void)sig;
-    /* syslog() is not async-signal-safe, but a single short call here
-     * is acceptable in practice for a monitoring daemon. */
+    static volatile sig_atomic_t terminate_seen = 0;
+
     if (sig == SIGHUP) {
         /* procd sends SIGHUP on "service cfmon reload" / UCI commit
          * (procd_add_reload_trigger): reload the config immediately
@@ -203,6 +202,17 @@ static void on_signal(int sig)
         reload_requested = 1;
         return;
     }
+
+    /* SIGTERM/SIGINT: first signal logs and asks the loop to stop;
+     * but the loop may be parked in a blocking call (the interval
+     * sleep, a reverse lookup, pclose() waiting for nft) that the
+     * running flag cannot interrupt - which is why procd had to
+     * SIGKILL us after PROC_TIMEOUT. A second termination signal, or
+     * one arriving while already shutting down, exits immediately. */
+    if (terminate_seen || !running) {
+        _exit(0);
+    }
+    terminate_seen = 1;
     syslog(LOG_INFO, "received signal %d, shutting down", sig);
     running = 0;
 }
