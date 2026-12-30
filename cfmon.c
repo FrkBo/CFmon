@@ -1201,6 +1201,7 @@ int main(int argc, char *argv[])
 
     while (running) {
         int n_ips = 0, i, l;
+        int n_appended = 0, n_new_ips = 0;
 
         /* re-read the config every cycle, and immediately after a
          * SIGHUP (procd reload trigger from LuCI "Save & Apply") */
@@ -1227,8 +1228,6 @@ int main(int argc, char *argv[])
             static char new_ips[MAX_IPS][INET6_ADDRSTRLEN + 8];
             static const char *new_ip_ptrs[MAX_IPS];
             static int  new_ip_seen[MAX_IPS];
-            int n_new_ips = 0;
-            int n_appended = 0;
             int n_logged = 0;
             int n_rotated[MAX_LISTS][2]; /* entries appended per list
                                           * and family, this cycle */
