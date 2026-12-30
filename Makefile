@@ -41,8 +41,10 @@ define Build/Prepare
 endef
 
 define Build/Compile
-	$(TARGET_CC) $(TARGET_CFLAGS) -o $(PKG_BUILD_DIR)/cfmon \
-		$(PKG_BUILD_DIR)/cfmon.c
+	$(TARGET_CC) $(TARGET_CFLAGS) -I$(STAGING_DIR)/usr/include \
+		-o $(PKG_BUILD_DIR)/cfmon \
+		$(PKG_BUILD_DIR)/cfmon.c \
+		$(TARGET_LDFLAGS) -lnetfilter_conntrack
 endef
 
 # Install the compiled binary and the files/ tree explicitly. Copying
