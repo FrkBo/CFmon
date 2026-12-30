@@ -495,7 +495,7 @@ static int load_config(void)
         syslog(LOG_WARNING, "config %s defines no lists", CONFIG_FILE);
     } else {
         int i;
-        CF_LOG(LOG_BASIC, LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
+        CF_LOG(LOG_FULL, LOG_INFO, "loaded %d list(s) from %s", n, CONFIG_FILE);
         CF_LOG(LOG_FULL, LOG_INFO,
                "settings: interval %ds, loglevel %d, log_limit %d, "
                "out_limit %ld, subnet_filter %d",
