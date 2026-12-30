@@ -153,7 +153,15 @@ actually match a CDN.
 - `/etc/config/cfmon` must exist and define at least one list.
 - The daemon runs as root (reading the full conntrack table and
   updating nftables both require it).
-- No external library dependencies.
+- **libnetfilter_conntrack** — the one external library dependency,
+  used to delete the conntrack entries of newly blocked IPs. The
+  package declares it in `DEPENDS`, so `apk` pulls it in
+  automatically. For a standalone build, install the development
+  files first:
+
+```sh
+apk add libnetfilter-conntrack libnetfilter-conntrack-dev
+```
 
 ## Build (OpenWrt package, apk)
 
@@ -193,7 +201,8 @@ logread -e cfmon
 ### Standalone build (testing only)
 
 For quick testing outside the OpenWrt build system, a plain
-Makefile is provided:
+Makefile is provided (it links `-lnetfilter_conntrack`, so the
+development package is needed — see Requirements):
 
 ```sh
 make -f Makefile.standalone
@@ -240,9 +249,9 @@ make package/cfmon/compile V=s
 
 The SDK binary is dynamically linked against the router's own musl —
 no static inclusion needed. Alternatively, compile directly **on the
-router** (`apk add gcc make`, then `gcc -O2 -Wall -o cfmon cfmon.c`);
-cfmon has no external library dependencies, so this is painless and
-guarantees a matching interpreter.
+router** (`apk add gcc make libnetfilter-conntrack-dev`, then
+`gcc -O2 -Wall -o cfmon cfmon.c -lnetfilter_conntrack`); this is
+painless and guarantees a matching interpreter.
 
 Retargeting a glibc toolchain at musl by hand (`--sysroot` plus
 `-Wl,--dynamic-linker=/lib/ld-musl-aarch64.so.1`) can work but is
