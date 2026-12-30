@@ -935,14 +935,16 @@ static int addr_matches_new(const void *addr, socklen_t alen,
 }
 
 /* Callback state for the conntrack dump: the newly-added IPs to
- * match, and clones of every entry that matches so they can be
- * destroyed after the dump finished (the conntrack object handed to
- * the callback is freed by the library). */
+ * match, and the ATTR_IDs of every entry that matches so they can be
+ * destroyed after the dump finished. Only ids are collected (never
+ * the objects themselves): the conntrack objects handed to the
+ * callback are freed by the library, so keeping a clone alive across
+ * the netlink pump is fragile. */
 struct flush_ctx {
     const char *const *ips;
     int n_ips;
-    struct nf_conntrack **match;
-    int n_match;
+    uint32_t *ids;
+    int n_ids;
     int n_alloc;
 };
 
@@ -977,9 +979,9 @@ static int ct_matches_new(struct nf_conntrack *ct, const struct flush_ctx *fc)
 }
 
 /* Callback invoked for every conntrack object the dump delivers.
- * Matching entries are cloned and returned as NFCT_CB_STOLEN so the
- * library does not free them; the clones are destroyed by the caller
- * after nfct_catch() finished. */
+ * Matching entries are recorded by their ATTR_ID; the entry itself
+ * is freed by the library as usual (NFCT_CB_CONTINUE). The caller
+ * destroys the recorded entries after nfct_catch() finished. */
 static int flush_cb(enum nf_conntrack_msg_type type,
                     struct nf_conntrack *ct, void *data)
 {
@@ -987,15 +989,13 @@ static int flush_cb(enum nf_conntrack_msg_type type,
 
     (void)type;
     if (ct_matches_new(ct, fc)) {
-        if (fc->n_match == fc->n_alloc) {
+        if (fc->n_ids == fc->n_alloc) {
             fc->n_alloc = fc->n_alloc ? fc->n_alloc * 2 : 16;
-            fc->match = realloc(fc->match,
-                                fc->n_alloc * sizeof(*fc->match));
-            if (!fc->match)
+            fc->ids = realloc(fc->ids, fc->n_alloc * sizeof(*fc->ids));
+            if (!fc->ids)
                 return NFCT_CB_STOP;
         }
-        fc->match[fc->n_match++] = nfct_clone(ct);
-        return NFCT_CB_STOLEN;
+        fc->ids[fc->n_ids++] = nfct_get_attr_u32(ct, ATTR_ID);
     }
     return NFCT_CB_CONTINUE;
 }
@@ -1013,7 +1013,6 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
     struct flush_ctx fc = { ips, n_ips, NULL, 0, 0 };
     int deleted = 0;
     int i;
-    int family;
 
     if (n_ips <= 0)
         return 0;
@@ -1028,36 +1027,44 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
     if (nfct_callback_register(h, NFCT_T_ALL, flush_cb, &fc) < 0) {
         syslog(LOG_WARNING, "conntrack flush: cannot register callback: %s",
                strerror(errno));
-        free(fc.match);
+        free(fc.ids);
         nfct_close(h);
         return -1;
     }
 
-    /* Dump each family; nfct_catch() pumps the netlink events and
-     * delivers every entry to flush_cb(). */
-    for (family = AF_INET; family <= AF_INET6; family++) {
-        if (nfct_query(h, NFCT_Q_DUMP, &family) < 0) {
-            syslog(LOG_WARNING, "conntrack flush: dump of family %d failed: %s",
-                   family, strerror(errno));
-            continue;
-        }
-        if (nfct_catch(h) < 0)
-            syslog(LOG_WARNING, "conntrack flush: catch of family %d failed: %s",
-                   family, strerror(errno));
-    }
+    /* Dump the whole table; nfct_catch() pumps the netlink events and
+     * delivers every entry (both families) to flush_cb(). The third
+     * argument of nfct_query() is a conntrack filter object or NULL -
+     * NOT an address-family int; passing &family dereferenced a plain
+     * int as a struct nf_conntrack * and crashed the daemon. */
+    if (nfct_query(h, NFCT_Q_DUMP, NULL) < 0)
+        syslog(LOG_WARNING, "conntrack flush: dump failed: %s",
+               strerror(errno));
+    if (nfct_catch(h) < 0)
+        syslog(LOG_WARNING, "conntrack flush: catch failed: %s",
+               strerror(errno));
 
     nfct_callback_unregister(h);
 
-    /* Destroy the clones collected during the dump. */
-    for (i = 0; i < fc.n_match; i++) {
-        if (nfct_query(h, NFCT_Q_DESTROY, fc.match[i]) < 0)
+    /* Destroy the entries recorded during the dump, by id: build a
+     * fresh conntrack object carrying the ATTR_ID and ask the kernel
+     * to delete it. */
+    for (i = 0; i < fc.n_ids; i++) {
+        struct nf_conntrack *d = nfct_new();
+
+        if (!d) {
+            syslog(LOG_WARNING, "conntrack flush: out of memory");
+            break;
+        }
+        nfct_set_attr_u32(d, ATTR_ID, fc.ids[i]);
+        if (nfct_query(h, NFCT_Q_DESTROY, d) < 0)
             syslog(LOG_WARNING, "conntrack flush: destroy failed: %s",
                    strerror(errno));
         else
             deleted++;
-        nfct_destroy(fc.match[i]);
+        nfct_destroy(d);
     }
-    free(fc.match);
+    free(fc.ids);
 
     nfct_close(h);
     if (deleted > 0)
