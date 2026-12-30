@@ -428,3 +428,9 @@ rm -f /etc/luci-uploads/cfmonlist*_ipv*.txt
 
 (The UCI config is preserved by apk on removal; delete
 `/etc/config/cfmon` manually if you want it gone.)
+
+## To do
+- Improve handling of empty monitor list names in the LuCi user
+  interface
+- Enforce unique monitor list names in the LuCi user interface
+- Enforce at least 1 domain per list in the LuCi user interface
