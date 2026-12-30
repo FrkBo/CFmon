@@ -988,6 +988,11 @@ static int flush_cb(enum nf_conntrack_msg_type type,
     struct flush_ctx *fc = data;
 
     (void)type;
+    /* ACK/ERROR netlink messages carry no conntrack object; only NEW,
+     * UPDATE and DESTROY events do. Without this guard the callback
+     * crashes on the first queued NLM_F_ACK from a destroy. */
+    if (ct == NULL)
+        return NFCT_CB_CONTINUE;
     if (ct_matches_new(ct, fc)) {
         if (fc->n_ids == fc->n_alloc) {
             fc->n_alloc = fc->n_alloc ? fc->n_alloc * 2 : 16;
@@ -1046,8 +1051,6 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
         syslog(LOG_WARNING, "conntrack flush: catch failed: %s",
                strerror(errno));
 
-    nfct_callback_unregister(h);
-
     /* Destroy the entries recorded during the dump, by id: build a
      * fresh conntrack object carrying the ATTR_ID and ask the kernel
      * to delete it. */
@@ -1068,6 +1071,18 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
     }
     free(fc.ids);
 
+    /* Every NFCT_Q_DESTROY carries NLM_F_ACK (see __build_query_ct in
+     * api.c), so the kernel queued one ACK per deleted entry in this
+     * handle's netlink socket. Drain them now - with the callback
+     * still registered but guarded against ct == NULL, so the ACKs
+     * are simply discarded - before closing: leaving thousands of
+     * undelivered messages on a busy table is what destabilised the
+     * router (respawn loop + logd starvation). */
+    if (nfct_catch(h) < 0)
+        syslog(LOG_WARNING, "conntrack flush: drain of destroy acks failed: %s",
+               strerror(errno));
+
+    nfct_callback_unregister(h);
     nfct_close(h);
     if (deleted > 0)
         CF_LOG(LOG_FULL, LOG_INFO,
