@@ -22,7 +22,7 @@ define Package/cfmon
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Monitor conntrack for CDN domains and populate nft sets
-  DEPENDS:=+luci-base +rpcd
+  DEPENDS:=+luci-base +rpcd +libnetfilter-conntrack
 endef
 
 define Package/cfmon/description
