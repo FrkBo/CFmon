@@ -1002,7 +1002,7 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
         return -1;
     }
 
-    if (nfct_callback_register2(h, NFCT_T_ALL, flush_cb, &fc) < 0) {
+    if (nfct_callback_register(h, NFCT_T_ALL, flush_cb, &fc) < 0) {
         syslog(LOG_WARNING, "conntrack flush: cannot register callback: %s",
                strerror(errno));
         free(fc.match);
@@ -1023,7 +1023,7 @@ static int flush_conntrack_for_ips(const char *const *ips, int n_ips)
                    family, strerror(errno));
     }
 
-    nfct_callback_unregister2(h);
+    nfct_callback_unregister(h);
 
     /* Destroy the clones collected during the dump. */
     for (i = 0; i < fc.n_match; i++) {
