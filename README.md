@@ -7,8 +7,10 @@ that the firewall uses to block them. cfmon is an acronym for CDN
 Flow Monitor. cfmon only updates the IPset files defined in the 
 firewall ruleset. Via the firewall ruleset blocking can be 
 time-based. Though CDNs could filtered via DNS filtering, this is 
-not time based. Note: IPsets and firewall rules need to be
-configured connections are actually dropped/filtered.
+not time based. Also, via firewall rules filtering can be specified
+for firewall zones or specific devices on the network. Note: IPsets 
+and firewall rules need to be configured correctly befoe connections 
+are actually dropped/filtered.
 
 ## Use case
 
