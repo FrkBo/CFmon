@@ -148,16 +148,32 @@ return view.extend({
 		};
 
 		/* uci validation only runs on Save & Apply; also block the
-		 * apply outright when any list has an empty name, so an
-		 * untouched row added via Add cannot reach the config */
+		 * apply outright when any list has an empty name or no
+		 * domains, so an untouched row added via Add cannot reach
+		 * the config. The domain check lives here on the list
+		 * section itself, not on the Domains DynamicList option,
+		 * whose own validation never fires for such a row */
 		s.handleApply = function(section_id, e) {
-			var sections = uci.sections('cfmon', 'list'), i, name;
+			var sections = uci.sections('cfmon', 'list'), i, j, name, domains, filled;
 
 			for (i = 0; i < sections.length; i++) {
 				name = (sections[i].name || '').trim();
 				if (!name) {
 					ui.addError('cfmon',
 						_('Every list needs a name - fill in the empty List name field before saving'));
+					return false;
+				}
+				domains = uci.get('cfmon', sections[i]['.name'], 'domain') || [];
+				filled = false;
+				for (j = 0; j < domains.length; j++) {
+					if ((domains[j] || '').trim()) {
+						filled = true;
+						break;
+					}
+				}
+				if (!filled) {
+					ui.addError('cfmon',
+						_('List "%s" has no domains - add at least one domain to it before saving', name));
 					return false;
 				}
 			}
