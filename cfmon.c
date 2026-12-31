@@ -107,9 +107,11 @@ static volatile sig_atomic_t reload_requested = 0;
  *   0 = quiet  - nothing to syslog except fatal errors
  *   1 = basic  - one line per cycle: new connections identified,
  *                plus one line per newly identified connection
- *                naming the IP address and its domain (PTR)
- *   2 = full   - basic, plus nft set updates, conntrack flushes
- *                and per-list output file paths
+ *                naming the IP address and its domain (PTR), when
+ *                the subnet filter is off
+ *   2 = full   - basic, plus blocked-subnet detail lines, nft set
+ *                updates, conntrack flushes and per-list output
+ *                file paths
  * Errors and warnings (bad config, nft failures) are logged at every
  * level so problems never go invisible; reverse-lookup failures are
  * rate-limited noise and only appear at full level. */
@@ -814,7 +816,11 @@ static int append_ip(const char *name, const char *ip, const char *ptr,
     fclose(f);
     if (log) {
         if (w == entry)
-            CF_LOG(LOG_BASIC, LOG_INFO,
+            /* per-subnet detail only at full level: with the subnet
+             * filter on (the default) this is the common case and
+             * would otherwise log one line per blocked subnet at
+             * basic level */
+            CF_LOG(LOG_FULL, LOG_INFO,
                    "blocked subnet %s (from %s, %s) for list '%s' -> %s",
                    entry, ip, ptr, name, path);
         else
