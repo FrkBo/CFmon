@@ -113,78 +113,52 @@ return view.extend({
 		s.addremove = true;
 		s.sortable = true;
 
+        /* List name */
 		o = s.option(form.Value, 'name', _('List name'),
 			_('Used as filename and nft set name. Only letters, digits, '
 			  + 'underscores and hyphens (max 31 characters). Must be '
 			  + 'unique (case-insensitive).'));
 		o.datatype = 'and(maxlength(31), regexp("^[A-Za-z0-9_-]+$"))';
 		o.optional = false;
-        o.rmempty = false;
-		/* the datatype covers format, but not emptiness of a freshly
-		 * added (untouched) row, nor uniqueness: names become filenames
-		 * and nft identifiers, and the filesystem is case-insensitive,
-		 * so compare case-insensitively across all list sections */
+		o.rmempty = false;
+
+		var validating = false;
+
 		o.validate = function(section_id, value) {
 			var name = (value || '').trim();
 
 			if (!name)
 				return _('List name must not be empty');
 
-			/* names become filenames and nft identifiers: only
-			 * letters, digits, dash and underscore, max 31 chars
-			 * (same rule the daemon enforces) */
 			if (name.length > 31 || !/^[A-Za-z0-9_-]+$/.test(name))
 				return _('List name "%s" is invalid: use only letters, '
-				       + 'digits, dashes and underscores, max 31 characters', name);
+				       + 'digits, dashes and underscores, max 31 characters').format(name);
 
-			/* Read live values from all rendered 'name' widgets in this section */
-			var section = this.section;
 			var sections = uci.sections('cfmon', 'list');
+			var duplicate = false;
 
 			for (var i = 0; i < sections.length; i++) {
 				var other_id = sections[i]['.name'];
 				if (other_id === section_id)
 					continue;
 
-				var other_val = section.formvalue(other_id, 'name');
+				var other_val = this.formvalue(other_id);
 				if (other_val && other_val.trim().toLowerCase() === name.toLowerCase())
-					return _('List name "%s" is already used by another list').format(name);
-			}
-            
-			return true;
-		};
+					duplicate = true;
 
-		/* uci validation only runs on Save & Apply; also block the
-		 * apply outright when any list has an empty name or no
-		 * domains, so an untouched row added via Add cannot reach
-		 * the config. NOTE: handleApply is a form.Map hook - it must
-		 * live on m, not on a section, or it is never called. The
-		 * field-level o.validate above only fires when the field is
-		 * edited, which never happens on a freshly added row. */
-		m.handleApply = function() {
-			var sections = uci.sections('cfmon', 'list'), i, j, name, domains, filled;
-
-			for (i = 0; i < sections.length; i++) {
-				name = (sections[i].name || '').trim();
-				if (!name) {
-					ui.addError('cfmon',
-						_('Every list needs a name - fill in the empty List name field before saving'));
-					return false;
-				}
-				domains = uci.get('cfmon', sections[i]['.name'], 'domain') || [];
-				filled = false;
-				for (j = 0; j < domains.length; j++) {
-					if ((domains[j] || '').trim()) {
-						filled = true;
-						break;
+				if (!validating) {
+					var ui_el = this.getUIElement(other_id);
+					if (ui_el) {
+						validating = true;
+						ui_el.triggerValidation();
+						validating = false;
 					}
 				}
-				if (!filled) {
-					ui.addError('cfmon',
-						_('List "%s" has no domains - add at least one domain to it before saving', name));
-					return false;
-				}
 			}
+
+			if (duplicate)
+				return _('List name "%s" is already used by another list').format(name);
+
 			return true;
 		};
 
