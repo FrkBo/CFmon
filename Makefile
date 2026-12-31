@@ -4,7 +4,7 @@ PKG_NAME:=cfmon
 PKG_VERSION:=1.0
 PKG_RELEASE:=6
 
-PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@gmail.com>
+PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@hotmail.com>
 PKG_LICENSE:=MIT
 
 include $(INCLUDE_DIR)/package.mk
