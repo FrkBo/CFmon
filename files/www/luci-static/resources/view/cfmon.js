@@ -122,7 +122,7 @@ return view.extend({
 		o.optional = false;
 		o.rmempty = false;
 
-        var validating = false;
+		var validating = false;
 
 		o.validate = function(section_id, value) {
 			var name = (value || '').trim();
@@ -134,25 +134,24 @@ return view.extend({
 				return _('List name "%s" is invalid: use only letters, '
 				       + 'digits, dashes and underscores, max 31 characters').format(name);
 
-			var section_ids = this.section.cfgsections();
+			var sections = uci.sections('cfmon', 'list');
 			var duplicate = false;
 
-			for (var i = 0; i < section_ids.length; i++) {
-				var other_id = section_ids[i];
+			for (var i = 0; i < sections.length; i++) {
+				var other_id = sections[i]['.name'];
 				if (other_id === section_id)
 					continue;
 
-				var other_val = this.formvalue(other_id);
+				var ui_el = this.getUIElement(other_id);
+				var other_val = ui_el ? ui_el.getValue() : this.formvalue(other_id);
+
 				if (other_val && other_val.trim().toLowerCase() === name.toLowerCase())
 					duplicate = true;
 
-				if (!validating && this.map) {
-					var el = this.map.findElement('id', this.cbid(other_id));
-					if (el) {
-						validating = true;
-						el.dispatchEvent(new Event('blur'));
-						validating = false;
-					}
+				if (ui_el && !validating) {
+					validating = true;
+					ui_el.triggerValidation();
+					validating = false;
 				}
 			}
 
