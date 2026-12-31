@@ -157,21 +157,36 @@ static long out_limit = DEFAULT_OUT_LIMIT;
  * IPv6 - so whole CDN subnets are matched instead of single hosts. */
 static int subnet_filter = 1;
 
-/* Annotate an address with its subnet prefix in CIDR notation: the
- * address is kept as-is and suffixed with /24 for IPv4 or /64 for
- * IPv6. Writes the result to `out`. Returns 0 on success. */
+/* Annotate an address with its subnet prefix in canonical CIDR
+ * notation: the host bits are zeroed and the result suffixed with
+ * /24 for IPv4 or /64 for IPv6 (192.178.24.142 -> 192.178.24.0/24).
+ * The zeroing matters: nft's interval sets reject two elements of
+ * the same block, overlapping host-suffixed ranges and bare
+ * addresses inside a block range, each with "conflicting intervals",
+ * which fails the whole transaction. Writes the result to `out`.
+ * Returns 0 on success. */
 static int to_subnet(const char *ip, char *out, size_t outlen)
 {
     struct in_addr a4;
     struct in6_addr a6;
+    char txt[INET6_ADDRSTRLEN];
 
     if (inet_pton(AF_INET, ip, &a4) == 1) {
-        if ((size_t)snprintf(out, outlen, "%s/24", ip) >= outlen)
+        ((unsigned char *)&a4)[3] = 0;
+        if (!inet_ntop(AF_INET, &a4, txt, sizeof(txt)))
+            return -1;
+        if ((size_t)snprintf(out, outlen, "%s/24", txt) >= outlen)
             return -1;
         return 0;
     }
     if (inet_pton(AF_INET6, ip, &a6) == 1) {
-        if ((size_t)snprintf(out, outlen, "%s/64", ip) >= outlen)
+        int i;
+
+        for (i = 8; i < 16; i++)
+            a6.s6_addr[i] = 0;
+        if (!inet_ntop(AF_INET6, &a6, txt, sizeof(txt)))
+            return -1;
+        if ((size_t)snprintf(out, outlen, "%s/64", txt) >= outlen)
             return -1;
         return 0;
     }
@@ -862,6 +877,150 @@ static int rotate_out_file(const char *path, int n_drop)
     return 0;
 }
 
+/* Canonicalize one set element: an address carrying a /24 or /64
+ * suffix gets its host bits zeroed, so two spellings of the same
+ * block (192.178.24.99/24 and 192.178.24.142/24) become one
+ * identical element (192.178.24.0/24) that dedupe can catch. Bare
+ * addresses are passed through unchanged. Returns 0 on success,
+ * -1 if the element cannot be parsed (caller keeps the original). */
+static int canon_entry(const char *in, char *out, size_t outlen)
+{
+    const char *slash = strchr(in, '/');
+    char addr[INET6_ADDRSTRLEN];
+    char txt[INET6_ADDRSTRLEN];
+    size_t alen;
+
+    if (!slash) {
+        if ((size_t)snprintf(out, outlen, "%s", in) >= outlen)
+            return -1;
+        return 0;
+    }
+
+    alen = (size_t)(slash - in);
+    if (alen == 0 || alen >= sizeof(addr))
+        return -1;
+    memcpy(addr, in, alen);
+    addr[alen] = '\0';
+
+    if (strcmp(slash + 1, "24") == 0) {
+        struct in_addr a4;
+
+        if (inet_pton(AF_INET, addr, &a4) != 1)
+            return -1;
+        ((unsigned char *)&a4)[3] = 0;
+        if (!inet_ntop(AF_INET, &a4, txt, sizeof(txt)))
+            return -1;
+        if ((size_t)snprintf(out, outlen, "%s/24", txt) >= outlen)
+            return -1;
+        return 0;
+    }
+    if (strcmp(slash + 1, "64") == 0) {
+        struct in6_addr a6;
+        int i;
+
+        if (inet_pton(AF_INET6, addr, &a6) != 1)
+            return -1;
+        for (i = 8; i < 16; i++)
+            a6.s6_addr[i] = 0;
+        if (!inet_ntop(AF_INET6, &a6, txt, sizeof(txt)))
+            return -1;
+        if ((size_t)snprintf(out, outlen, "%s/64", txt) >= outlen)
+            return -1;
+        return 0;
+    }
+    return -1;
+}
+
+/* Does bare address ip lie inside cidr (a canonical /24 or /64
+ * element, same family)? nft's interval sets reject a single
+ * address that falls inside an element's range with "conflicting
+ * intervals", so such addresses must be dropped before the script
+ * is built. */
+static int addr_in_cidr(const char *ip, const char *cidr)
+{
+    char net[INET6_ADDRSTRLEN];
+    const char *slash = strchr(cidr, '/');
+    size_t alen;
+
+    if (!slash)
+        return 0;
+    alen = (size_t)(slash - cidr);
+    if (alen == 0 || alen >= sizeof(net))
+        return 0;
+    memcpy(net, cidr, alen);
+    net[alen] = '\0';
+
+    if ((strchr(ip, ':') != NULL) != (strchr(cidr, ':') != NULL))
+        return 0;
+
+    if (strchr(ip, ':')) {
+        struct in6_addr a, n;
+
+        if (inet_pton(AF_INET6, ip, &a) != 1 ||
+            inet_pton(AF_INET6, net, &n) != 1)
+            return 0;
+        return memcmp(a.s6_addr, n.s6_addr, 8) == 0;
+    } else {
+        struct in_addr a, n;
+
+        if (inet_pton(AF_INET, ip, &a) != 1 ||
+            inet_pton(AF_INET, net, &n) != 1)
+            return 0;
+        return (ntohl(a.s_addr) & 0xFFFFFF00u) ==
+               (ntohl(n.s_addr) & 0xFFFFFF00u);
+    }
+}
+
+/* Rewrite a freshly-read element list into a shape nft's interval
+ * sets accept: canonicalize CIDR elements (host bits zeroed), drop
+ * duplicates, and drop bare addresses that lie inside one of the
+ * CIDR elements (files written before subnet_filter was enabled
+ * still contain such single IPs). Returns the new element count. */
+static int sanitize_ips(char ips[][INET6_ADDRSTRLEN + 8], int *n)
+{
+    int i, j, out_n = 0;
+    char tmp[INET6_ADDRSTRLEN + 8];
+
+    /* pass 1: canonicalize + dedupe */
+    for (i = 0; i < *n; i++) {
+        int dup = 0;
+
+        if (canon_entry(ips[i], tmp, sizeof(tmp)) != 0)
+            snprintf(tmp, sizeof(tmp), "%s", ips[i]);
+        for (j = 0; j < out_n; j++)
+            if (strcmp(tmp, ips[j]) == 0) {
+                dup = 1;
+                break;
+            }
+        if (dup)
+            continue;
+        strncpy(ips[out_n++], tmp, INET6_ADDRSTRLEN + 8 - 1);
+        ips[out_n - 1][INET6_ADDRSTRLEN + 8 - 1] = '\0';
+    }
+
+    /* pass 2: drop bare addresses covered by a CIDR element */
+    for (i = j = 0; i < out_n; i++) {
+        if (strchr(ips[i], '/') == NULL) {
+            int covered = 0;
+
+            for (j = 0; j < out_n; j++)
+                if (strchr(ips[j], '/') != NULL &&
+                    addr_in_cidr(ips[i], ips[j])) {
+                    covered = 1;
+                    break;
+                }
+            if (covered)
+                continue;
+        }
+        if (j != i)
+            memmove(ips[j], ips[i], INET6_ADDRSTRLEN + 8);
+        j++;
+    }
+
+    *n = j;
+    return *n;
+}
+
 /* Read a per-family output file into ips[]; returns the number of
  * unique IPs read (0 if the file does not exist yet). Duplicates are
  * skipped: the persistent output files can accumulate the same subnet
@@ -974,11 +1133,13 @@ static int update_nft_sets(void)
         setname_fmt(setname, sizeof(setname), lists[i].name, 0);
         out_path(path, sizeof(path), lists[i].name, 0);
         n_v4 = read_ip_file(path, v4, MAX_IPS);
+        n_v4 = sanitize_ips(v4, &n_v4);
         add_elements(script, sizeof(script), &off, setname, v4, n_v4);
 
         setname_fmt(setname, sizeof(setname), lists[i].name, 1);
         out_path(path, sizeof(path), lists[i].name, 1);
         n_v6 = read_ip_file(path, v6, MAX_IPS);
+        n_v6 = sanitize_ips(v6, &n_v6);
         add_elements(script, sizeof(script), &off, setname, v6, n_v6);
     }
 
