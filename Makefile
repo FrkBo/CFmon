@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=cfmon
 PKG_VERSION:=1.0
-PKG_RELEASE:=6
+PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@hotmail.com>
 PKG_LICENSE:=MIT
