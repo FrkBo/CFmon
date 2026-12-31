@@ -36,7 +36,7 @@ define Package/cfmon/description
   under Network -> CFmon.
 endef
 
-define Package/adblock-fast/conffiles
+define Package/cfmon/conffiles
 /etc/config/cfmon
 endef
 
