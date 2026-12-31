@@ -15,6 +15,9 @@
  *       option name 'cfmonlist2'
  *       list domain 'amazonaws.com'
  *
+ * Each list must contain at least one domain: a domain-less list can
+ * never match anything, so it is refused at load time (logged).
+ *
  * For each named list the daemon:
  *   - reverse-resolves (PTR) every unique src/dst IP seen in TCP/UDP
  *     conntrack entries; an IP matches a list when its PTR record
@@ -482,6 +485,13 @@ static int load_config(void)
                            "domains (max %d)", cur->name, MAX_DOMAINS);
                     continue;
                 }
+                /* an empty entry can never match anything and must
+                 * not count toward the list's domain count */
+                if (val[0] == '\0') {
+                    syslog(LOG_WARNING, "list '%s': ignoring empty "
+                           "domain entry", cur->name);
+                    continue;
+                }
                 strncpy(cur->domains[cur->n_domains], val, NI_MAXHOST - 1);
                 cur->domains[cur->n_domains][NI_MAXHOST - 1] = '\0';
                 cur->n_domains++;
@@ -489,6 +499,27 @@ static int load_config(void)
         }
     }
     fclose(f);
+
+    /* Refuse to load lists without any domain: such a list could
+     * never match an address, yet it would still get output files
+     * and empty nft sets, looking as if it worked. LuCI blocks this
+     * on Save & Apply, but the config can also be edited directly
+     * via the uci CLI. Drop the list, keep the rest, and log why. */
+    {
+        int i, k = 0;
+
+        for (i = 0; i < n; i++) {
+            if (lists[i].n_domains > 0) {
+                lists[k++] = lists[i];
+            } else {
+                syslog(LOG_WARNING,
+                       "list '%s' has no domains, not loading it "
+                       "(each list needs at least one domain)",
+                       lists[i].name);
+            }
+        }
+        n = k;
+    }
 
     n_lists = n;
     if (n == 0) {
