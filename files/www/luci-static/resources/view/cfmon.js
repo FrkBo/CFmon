@@ -117,8 +117,9 @@ return view.extend({
 			_('Used as filename and nft set name. Only letters, digits, '
 			  + 'underscores and hyphens (max 31 characters). Must be '
 			  + 'unique (case-insensitive).'));
-		o.datatype = 'and("maxlength(31)", regpath("^[A-Za-z0-9_-]+$"))';
-		o.required = true;
+		o.datatype = 'and(maxlength(31), regexp("^[A-Za-z0-9_-]+$"))';
+		o.optional = false;
+        o.rmempty = false;
 		/* the datatype covers format, but not emptiness of a freshly
 		 * added (untouched) row, nor uniqueness: names become filenames
 		 * and nft identifiers, and the filesystem is case-insensitive,
@@ -144,7 +145,7 @@ return view.extend({
 				if ((other.name || '').trim().toLowerCase() === name.toLowerCase())
 					return _('List name "%s" is already used by another list', name);
 			}
-			return null;
+			return true;
 		};
 
 		/* uci validation only runs on Save & Apply; also block the
