@@ -832,7 +832,12 @@ static int rotate_out_file(const char *path, int n_drop)
 }
 
 /* Read a per-family output file into ips[]; returns the number of
- * IPs read (0 if the file does not exist yet). */
+ * unique IPs read (0 if the file does not exist yet). Duplicates are
+ * skipped: the persistent output files can accumulate the same subnet
+ * across restarts (the in-memory dedupe resets, and rotation only drops
+ * as many lines as were appended), and nft interval sets reject
+ * repeated intervals with "conflicting intervals", failing the whole
+ * transaction. */
 static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN + 8],
                         int max)
 {
@@ -849,6 +854,8 @@ static int read_ip_file(const char *path, char ips[][INET6_ADDRSTRLEN + 8],
         if (nl)
             *nl = '\0';
         if (line[0] == '\0')
+            continue;
+        if (ip_in_list(line, ips, n))
             continue;
         strncpy(ips[n++], line, INET6_ADDRSTRLEN + 8 - 1);
         ips[n - 1][INET6_ADDRSTRLEN + 8 - 1] = '\0';
