@@ -6,6 +6,7 @@ PKG_RELEASE:=1
 
 PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@hotmail.com>
 PKG_LICENSE:=MIT
+PKG_LICENSE_FILES:=LICENSE
 
 include $(INCLUDE_DIR)/package.mk
 
