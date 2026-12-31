@@ -150,10 +150,11 @@ return view.extend({
 		/* uci validation only runs on Save & Apply; also block the
 		 * apply outright when any list has an empty name or no
 		 * domains, so an untouched row added via Add cannot reach
-		 * the config. The domain check lives here on the list
-		 * section itself, not on the Domains DynamicList option,
-		 * whose own validation never fires for such a row */
-		s.handleApply = function(section_id, e) {
+		 * the config. NOTE: handleApply is a form.Map hook - it must
+		 * live on m, not on a section, or it is never called. The
+		 * field-level o.validate above only fires when the field is
+		 * edited, which never happens on a freshly added row. */
+		m.handleApply = function() {
 			var sections = uci.sections('cfmon', 'list'), i, j, name, domains, filled;
 
 			for (i = 0; i < sections.length; i++) {
