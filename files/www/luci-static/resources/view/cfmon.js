@@ -137,14 +137,20 @@ return view.extend({
 				return _('List name "%s" is invalid: use only letters, '
 				       + 'digits, dashes and underscores, max 31 characters', name);
 
-			var sections = uci.sections('cfmon', 'list'), i, other;
-			for (i = 0; i < sections.length; i++) {
-				other = sections[i];
-				if (other['.name'] === section_id)
+			/* Read live values from all rendered 'name' widgets in this section */
+			var section = this.section;
+			var sections = uci.sections('cfmon', 'list');
+
+			for (var i = 0; i < sections.length; i++) {
+				var other_id = sections[i]['.name'];
+				if (other_id === section_id)
 					continue;
-				if ((other.name || '').trim().toLowerCase() === name.toLowerCase())
-					return _('List name "%s" is already used by another list', name);
+
+				var other_val = section.formvalue(other_id, 'name');
+				if (other_val && other_val.trim().toLowerCase() === name.toLowerCase())
+					return _('List name "%s" is already used by another list').format(name);
 			}
+            
 			return true;
 		};
 
