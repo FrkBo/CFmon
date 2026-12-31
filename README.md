@@ -7,6 +7,8 @@ the firewall uses to block them. cfmon is an acronym for CDN Flow
 Monitor. CFmon only updates the IPset files defined in the firewall
 ruleset. Via the firewall ruleset blocking can be time-based. Though
 CDNs could filtered via DNS filtering, this is not time based.
+Note: IPsets and firewall rules need to be configured connections are
+actually dropped/filtered.
 
 ## Use case
 
@@ -154,15 +156,7 @@ actually match a CDN.
 - `/etc/config/cfmon` must exist and define at least one list.
 - The daemon runs as root (reading the full conntrack table and
   updating nftables both require it).
-- **libnetfilter_conntrack** — the one external library dependency,
-  used to delete the conntrack entries of newly blocked IPs. The
-  package declares it in `DEPENDS`, so `apk` pulls it in
-  automatically. For a standalone build, install the development
-  files first:
-
-```sh
-apk add libnetfilter-conntrack libnetfilter-conntrack-dev
-```
+- conntrack package
 
 ## Build (OpenWrt package, apk)
 
@@ -316,7 +310,8 @@ All logging goes to syslog (`logread -e cfmon`):
 - Each newly identified connection, naming the **IP address and its
   domain** (PTR record) plus the matched list — logged at both the
   `basic` and `full` log levels, e.g.
-  `blocked 13.249.160.15 (server-13-249-160-15.fra60.r.cloudfront.net) for list 'cfmonlist1' -> /etc/luci-uploads/cfmonlist1_ipv4.txt`.
+  `blocked 13.249.160.15 (server-13-249-160-15.fra60.r.cloudfront.net)
+  for list 'cfmonlist1' -> /etc/luci-uploads/cfmonlist1_ipv4.txt`.
   To keep a startup burst from flooding syslog, at most **`log_limit`
   detailed lines per cycle** are logged (default 20, set via
   `option log_limit` in the config's global section); any further
