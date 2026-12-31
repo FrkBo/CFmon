@@ -2,13 +2,13 @@
 
 An OpenWrt module that monitors the netfilter connection tracking
 table for **TCP and UDP** connections (IPv4 and IPv6) to configured
-CDN domains, and maintains per-list IP files plus nftables sets that
-the firewall uses to block them. cfmon is an acronym for CDN Flow
-Monitor. CFmon only updates the IPset files defined in the firewall
-ruleset. Via the firewall ruleset blocking can be time-based. Though
-CDNs could filtered via DNS filtering, this is not time based.
-Note: IPsets and firewall rules need to be configured connections are
-actually dropped/filtered.
+CDN domains, and maintains per-list IPset files plus nftables sets
+that the firewall uses to block them. cfmon is an acronym for CDN 
+Flow Monitor. cfmon only updates the IPset files defined in the 
+firewall ruleset. Via the firewall ruleset blocking can be 
+time-based. Though CDNs could filtered via DNS filtering, this is 
+not time based. Note: IPsets and firewall rules need to be
+configured connections are actually dropped/filtered.
 
 ## Use case
 
