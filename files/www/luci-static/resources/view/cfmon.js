@@ -130,10 +130,6 @@ return view.extend({
 			if (!name)
 				return _('List name must not be empty');
 
-			if (name.length > 31 || !/^[A-Za-z0-9_-]+$/.test(name))
-				return _('List name "%s" is invalid: use only letters, '
-				       + 'digits, dashes and underscores, max 31 characters').format(name);
-
 			var sections = uci.sections('cfmon', 'list');
 			var duplicate = false;
 
