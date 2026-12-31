@@ -36,6 +36,10 @@ define Package/cfmon/description
   under Network -> CFmon.
 endef
 
+define Package/adblock-fast/conffiles
+/etc/config/cfmon
+endef
+
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
 	$(CP) ./cfmon.c $(PKG_BUILD_DIR)/
