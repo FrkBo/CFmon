@@ -5,7 +5,8 @@ table for **TCP and UDP** connections (IPv4 and IPv6) to configured
 CDN domains, and maintains per-list IP files plus nftables sets that
 the firewall uses to block them. cfmon is an acronym for CDN Flow
 Monitor. CFmon only updates the IPset files defined in the firewall
-ruleset. Via the firewall ruleset blocking can be time-based.
+ruleset. Via the firewall ruleset blocking can be time-based. Though
+CDNs could filtered via DNS filtering, this is not time based.
 
 ## Use case
 
@@ -434,3 +435,4 @@ rm -f /etc/luci-uploads/cfmonlist*_ipv*.txt
   interface
 - Enforce unique monitor list names in the LuCi user interface
 - Enforce at least 1 domain per list in the LuCi user interface
+- Use libnetfilter_conntrack instead of conntrack tool
