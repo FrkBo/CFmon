@@ -433,8 +433,4 @@ rm -f /etc/luci-uploads/cfmonlist*_ipv*.txt
 `/etc/config/cfmon` manually if you want it gone.)
 
 ## To do
-- Improve handling of empty monitor list names in the LuCi user
-  interface
-- Enforce unique monitor list names in the LuCi user interface
-- Enforce at least 1 domain per list in the LuCi user interface
 - Use libnetfilter_conntrack instead of conntrack tool
