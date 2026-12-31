@@ -1130,16 +1130,32 @@ static int update_nft_sets(void)
 
     /* re-populate each list's sets from its output files */
     for (i = 0; i < n_lists && off < sizeof(script) - 512; i++) {
+        int before;
+
         setname_fmt(setname, sizeof(setname), lists[i].name, 0);
         out_path(path, sizeof(path), lists[i].name, 0);
         n_v4 = read_ip_file(path, v4, MAX_IPS);
+        before = n_v4;
         n_v4 = sanitize_ips(v4, &n_v4);
+        if (n_v4 != before)
+            CF_LOG(LOG_FULL, LOG_INFO,
+                   "list '%s' v4: aggregated %d element(s) from the "
+                   "output file down to %d (canonicalized/deduped "
+                   "blocks, bare IPs covered by them dropped)",
+                   lists[i].name, before, n_v4);
         add_elements(script, sizeof(script), &off, setname, v4, n_v4);
 
         setname_fmt(setname, sizeof(setname), lists[i].name, 1);
         out_path(path, sizeof(path), lists[i].name, 1);
         n_v6 = read_ip_file(path, v6, MAX_IPS);
+        before = n_v6;
         n_v6 = sanitize_ips(v6, &n_v6);
+        if (n_v6 != before)
+            CF_LOG(LOG_FULL, LOG_INFO,
+                   "list '%s' v6: aggregated %d element(s) from the "
+                   "output file down to %d (canonicalized/deduped "
+                   "blocks, bare IPs covered by them dropped)",
+                   lists[i].name, before, n_v6);
         add_elements(script, sizeof(script), &off, setname, v6, n_v6);
     }
 
