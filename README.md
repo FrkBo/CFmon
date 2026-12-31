@@ -418,6 +418,10 @@ Compile-time values at the top of `cfmon.c`:
   providers publish lists — e.g. Amazon's at
   <https://ip-ranges.amazonaws.com/ip-ranges.json> (filter
   `service == "CLOUDFRONT"`).
+- The daemon is very aggressive in deleting connections from the
+  connection tracking table. All connections related to the ip range
+  are deleted, not only those connections associated with just the
+  nft set.
 - fw4 -q reload can be used to force reloading of all nft sets
 - conntrack -F will flush the entire connection tracking table
 - QWEN4 35B A3B has been used during development.
