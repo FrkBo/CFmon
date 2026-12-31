@@ -154,6 +154,23 @@ return view.extend({
 			if (duplicate)
 				return _('List name "%s" is already used by another list').format(name);
 
+            /* Check that this list has at least 1 domain */
+			var domain_opt = this.section.children.filter(function(opt) {
+				return opt.option === 'domain';
+			})[0];
+
+			if (domain_opt) {
+				var dom_el = domain_opt.getUIElement(section_id);
+				var dom_val = dom_el ? dom_el.getValue() : domain_opt.formvalue(section_id);
+				var dom_list = Array.isArray(dom_val) ? dom_val : (dom_val ? [dom_val] : []);
+				var has_domain = dom_list.some(function(d) {
+					return (d || '').trim() !== '';
+				});
+
+				if (!has_domain)
+					return _('List "%s" must have at least one domain').format(name);
+			}
+            
 			return true;
 		};
 
