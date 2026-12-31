@@ -118,7 +118,7 @@ return view.extend({
 			_('Used as filename and nft set name. Only letters, digits, '
 			  + 'underscores and hyphens (max 31 characters). Must be '
 			  + 'unique (case-insensitive).'));
-		o.datatype = 'and(maxlength(31), regexp("^[A-Za-z0-9_-]+$"))';
+		o.datatype = 'and(maxlength(31), regexp(^[A-Za-z0-9_-]{1,31}$)';
 		o.optional = false;
 		o.rmempty = false;
 
