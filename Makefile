@@ -80,9 +80,4 @@ define Package/cfmon/install
 		$(1)/usr/share/rpcd/acl.d/luci-app-cfmon.json
 endef
 
-define Package/cfmon/postinst
-	# enable the service on first install
-	/etc/init.d/cfmon enable
-endef
-
 $(eval $(call BuildPackage,cfmon))
