@@ -20,10 +20,12 @@ include $(INCLUDE_DIR)/package.mk
 # to the conntrack binary from conntrack-tools, so no nftables package
 # dependency is needed; luci-mod-rpc is a legacy module this view never
 # calls.
+
 define Package/cfmon
   SECTION:=net
   CATEGORY:=Network
   TITLE:=Monitor conntrack for CDN domains and populate nft sets
+  URL:=https://github.com/FrkBo/CFmon
   DEPENDS:=+conntrack +firewall4
 endef
 
