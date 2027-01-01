@@ -70,15 +70,6 @@ define Package/cfmon/install
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/files/etc/init.d/cfmon \
 		$(1)/etc/init.d/cfmon
-	$(INSTALL_DIR) $(1)/www/luci-static/resources/view
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/files/www/luci-static/resources/view/cfmon.js \
-		$(1)/www/luci-static/resources/view/cfmon.js
-	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/files/root/usr/share/luci/menu.d/luci-app-cfmon.json \
-		$(1)/usr/share/luci/menu.d/luci-app-cfmon.json
-	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d
-	$(INSTALL_DATA) $(PKG_BUILD_DIR)/files/root/usr/share/rpcd/acl.d/luci-app-cfmon.json \
-		$(1)/usr/share/rpcd/acl.d/luci-app-cfmon.json
 endef
 
 $(eval $(call BuildPackage,cfmon))
