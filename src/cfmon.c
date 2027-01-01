@@ -35,8 +35,8 @@
  *     to the daemon)
  *
  * The config is re-read every cycle, so edits take effect without a
- * restart. Reverse-lookup results are cached for the daemon's
- * lifetime, so each IP is looked up at most once.
+ * restart. Reverse-lookup results are cached in a fixed-size ring 
+ * buffer; the oldest entries are evicted when full.
  *
  * The daemon stays in the foreground; procd supervises it.
  *
