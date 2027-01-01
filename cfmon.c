@@ -603,62 +603,55 @@ static int nonroutable_ip(const char *ip)
 }
 
 /* Look up the cache entry for ip; resolve and cache the PTR on first
- * sight. Returns the PTR record (empty string if the lookup failed)
- * or NULL if the cache is full. */
+ * sight. Returns the PTR record (empty string if the lookup failed) */
 static const char *lookup_ptr(const char *ip)
 {
+    static int next_slot = 0;
     struct cache_entry *e;
     int i;
 
-    for (i = 0; i < n_cache; i++)
+    /* 1. Search existing valid entries */
+    for (i = 0; i < n_cache; i++) {
         if (strcmp(cache[i].ip, ip) == 0)
             return cache[i].ptr;
-
-    if (n_cache >= MAX_CACHE) {
-        syslog(LOG_WARNING, "reverse-lookup cache full (%d), ignoring %s",
-               MAX_CACHE, ip);
-        return NULL;
     }
 
-    e = &cache[n_cache];
+    /* 2. Select the next slot (overwrites oldest once full) */
+    e = &cache[next_slot];
+    next_slot = (next_slot + 1) % MAX_CACHE;
+    if (n_cache < MAX_CACHE)
+        n_cache++;
+
+    /* 3. Populate the entry */
     strncpy(e->ip, ip, sizeof(e->ip) - 1);
     e->ip[sizeof(e->ip) - 1] = '\0';
     e->ptr[0] = '\0';
 
-    {
-        struct sockaddr_storage ss;
-        socklen_t slen = 0;
+    struct sockaddr_storage ss;
+    socklen_t slen = 0;
 
-        if (strchr(ip, ':')) {
-            struct sockaddr_in6 *sa = (struct sockaddr_in6 *)&ss;
-            sa->sin6_family = AF_INET6;
-            inet_pton(AF_INET6, ip, &sa->sin6_addr);
-            slen = sizeof(*sa);
-        } else {
-            struct sockaddr_in *sa = (struct sockaddr_in *)&ss;
-            sa->sin_family = AF_INET;
-            inet_pton(AF_INET, ip, &sa->sin_addr);
-            slen = sizeof(*sa);
-        }
-
-        if (slen &&
-            getnameinfo((struct sockaddr *)&ss, slen,
-                        e->ptr, sizeof(e->ptr), NULL, 0, NI_NAMEREQD) == 0) {
-            dns_failures = 0;
-        } else {
-            dns_failures++;
-            /* rate limit: count the first failure, then every
-             * FAIL_LOG_EVERY-th consecutive one; only logged at
-             * full log level, so 'loglevel basic' stays quiet */
-            if (dns_failures == 1 || dns_failures % FAIL_LOG_EVERY == 0)
-                CF_LOG(LOG_FULL, LOG_WARNING,
-                       "reverse lookup failed for %s "
-                       "(consecutive failure #%d, errno %d)",
-                       ip, dns_failures, errno);
-        }
+    if (strchr(ip, ':')) {
+        struct sockaddr_in6 *sa = (struct sockaddr_in6 *)&ss;
+        sa->sin6_family = AF_INET6;
+        inet_pton(AF_INET6, ip, &sa->sin6_addr);
+        slen = sizeof(*sa);
+    } else {
+        struct sockaddr_in *sa = (struct sockaddr_in *)&ss;
+        sa->sin_family = AF_INET;
+        inet_pton(AF_INET, ip, &sa->sin_addr);
+        slen = sizeof(*sa);
     }
 
-    n_cache++;
+    if (slen && getnameinfo((struct sockaddr *)&ss, slen, e->ptr, sizeof(e->ptr), NULL, 0, NI_NAMEREQD) == 0) {
+        dns_failures = 0;
+    } else {
+        dns_failures++;
+        /* rate limit: count the first failure, then every FAIL_LOG_EVERY-th consecutive one;
+         * only logged at full log level so loglevel basic stays quiet */
+        if (dns_failures == 1 || dns_failures % FAIL_LOG_EVERY == 0)
+            CF_LOG(LOG_FULL, LOG_WARNING, "reverse lookup failed for %s (consecutive failure %d, errno %d)", ip, dns_failures, errno);
+    }
+
     return e->ptr;
 }
 
