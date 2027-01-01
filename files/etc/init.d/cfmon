@@ -26,6 +26,6 @@ service_triggers() {
 }
 
 # Also allow an explicit reload: "/etc/init.d/cfmon reload"
-reload() {
-    procd_send_signal cfmon HUP
+reload_service() {
+    procd_send_signal cfmon cfmon HUP
 }
