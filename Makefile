@@ -43,7 +43,7 @@ endef
 
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)
-	$(CP) ./cfmon.c $(PKG_BUILD_DIR)/
+	$(CP) ./src/cfmon.c $(PKG_BUILD_DIR)/
 	$(CP) ./files $(PKG_BUILD_DIR)/
 endef
 
