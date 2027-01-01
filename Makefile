@@ -4,6 +4,7 @@ PKG_NAME:=cfmon
 PKG_VERSION:=1.0
 PKG_RELEASE:=6
 
+PKG_SOURCE_URL:=https://github.com/FrkBo/CFmon/tree/release/1.0.0
 PKG_MAINTAINER:=Frank Boerkamp <frankboerkamp@hotmail.com>
 PKG_LICENSE:=MIT
 
